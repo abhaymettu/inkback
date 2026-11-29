@@ -29,6 +29,19 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
+      # The macOS runner's Google Chrome stalls in its updater and crash handler at launch. Chrome for Testing's
+      # headless shell has neither; it is pinned by version and sha256.
+      - name: Chrome for Testing headless shell (macOS)
+        if: runner.os == 'macOS'
+        env:
+          CFT_VERSION: 157.0.8103.78
+          CFT_SHA256: 17bf66d53c1b1104dcb641c5b331cd4ac5d200c778f5feed0934a0b92deaf8d6
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/cft.zip" \
+            "https://storage.googleapis.com/chrome-for-testing-public/$CFT_VERSION/mac-arm64/chrome-headless-shell-mac-arm64.zip"
+          echo "$CFT_SHA256  $RUNNER_TEMP/cft.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/cft.zip" -d "$RUNNER_TEMP/cft"
+          echo "INKBACK_CHROME=$RUNNER_TEMP/cft/chrome-headless-shell-mac-arm64/chrome-headless-shell" >> "$GITHUB_ENV"
       - name: Tests
         run: python -m unittest discover -s tests -v
         env:
