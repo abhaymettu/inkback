@@ -25,6 +25,7 @@ import datetime as _dt
 import difflib
 import fcntl
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -900,11 +901,30 @@ def stroke_ids(text: str) -> list[str]:
         return []
 
 
-Renderer = Callable[[str, Path, Path], dict]
+Renderer = Callable[..., dict]  # (rel, out_dir, vault[, prior_strokes=...]) -> render result
 
 
-def default_renderer(rel: str, out: Path, vault: Path) -> dict:
-    return pr.render(rel, out, vault)
+def default_renderer(rel: str, out: Path, vault: Path, prior_strokes: list[str] | None = None) -> dict:
+    return pr.render(rel, out, vault, prior_strokes=prior_strokes)
+
+
+def config_renderer(ctx: Context) -> Renderer:
+    """The renderer watch uses: the context's editor and the [render] settings (format, layout, crops)."""
+    cfg = ctx.config
+
+    def renderer(rel: str, out: Path, v: Path, prior_strokes: list[str] | None = None) -> dict:
+        return pr.render(rel, out, v, editor=ctx.editor, fmt=cfg.render_format, crops=cfg.render_crops,
+                         layout=cfg.render_layout, prior_strokes=prior_strokes)
+    return renderer
+
+
+def _call_renderer(renderer: Renderer, rel: str, out: Path, vault: Path, prior: list[str] | None) -> dict:
+    """Pass prior_strokes to renderers that take it; plain (rel, out, vault) renderers keep working."""
+    try:
+        takes = "prior_strokes" in inspect.signature(renderer).parameters
+    except (TypeError, ValueError):
+        takes = False
+    return renderer(rel, out, vault, prior_strokes=prior) if takes else renderer(rel, out, vault)
 
 
 def _lines_summary(anchored_path: str | None) -> tuple[list[int], list[str]]:
@@ -988,13 +1008,13 @@ def route(vault: Path, rel: str, side_text: str, st: dict, now: _dt.datetime, se
                     editor=ctx.editor)
     out.mkdir(parents=True, exist_ok=True)
     atomic_write(out / SNAPSHOT, ctx.editor.read_document(rel))
-    res, err = None, None
-    try:
-        res = renderer(rel, out, vault)
-    except (pr.ReviewError, OSError, subprocess.SubprocessError) as e:
-        err = f"{type(e).__name__}: {e}"
     ids = stroke_ids(side_text)
     prev = set(n.get("stroke_ids") or [])
+    res, err = None, None
+    try:
+        res = _call_renderer(renderer, rel, out, vault, sorted(prev) if prev else None)
+    except (pr.ReviewError, OSError, subprocess.SubprocessError) as e:
+        err = f"{type(e).__name__}: {e}"
     new = sum(1 for i in ids if i not in prev)
     removed = sum(1 for i in prev if i not in set(ids))
     line_nums, highlighted = _lines_summary((res or {}).get("anchored"))
@@ -1005,7 +1025,8 @@ def route(vault: Path, rel: str, side_text: str, st: dict, now: _dt.datetime, se
         "note_path": str(vault / rel), "round": rnd, "owner": owner, "editor": ctx.editor.name,
         "strokes": len(ids), "new_strokes": new, "erased_strokes": removed, "lines": line_nums,
         "highlighted": highlighted, "pngs": pngs, "svgs": svgs, "images": pngs or svgs,
-        "crops": (res or {}).get("crops") or [], "anchored": (res or {}).get("anchored"),
+        "crops": (res or {}).get("crops") or [], "new_clusters": (res or {}).get("new_clusters"),
+        "anchored": (res or {}).get("anchored"),
         "render_error": err, "round_dir": str(out),
         "prompt": agent_prompt(vault, rel, rnd, res, err, len(ids), new, removed, ctx.config, ctx.editor),
     }
@@ -1051,8 +1072,7 @@ def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debou
     sender = sender or (build_sender(cfg) if cfg.hooks else default_sender)
     targets = hook_targets(config=cfg) if targets is None else targets
     if renderer is None:
-        def renderer(rel: str, out: Path, v: Path) -> dict:
-            return pr.render(rel, out, v, editor=ctx.editor)
+        renderer = config_renderer(ctx)
     summary: dict[str, Any] = {"off": False, "routed": [], "waiting": [], "approved": [], "retried": 0, "errors": []}
     if off_file().exists():
         summary["off"] = True

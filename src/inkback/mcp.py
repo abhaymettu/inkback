@@ -65,7 +65,12 @@ TOOLS: list[dict[str, Any]] = [
      "description": "Render the note with its strokes to page images (line numbers in the gutter) and an anchored "
                     "JSON index of every cluster of ink with the words under it. Returns the images inline.",
      "inputSchema": {"type": "object", "properties": {
-         "note": _note_prop(), "format": {"type": "string", "enum": ["auto", "png", "svg", "both"], "default": "auto"},
+         "note": _note_prop(),
+         "format": {"type": "string", "enum": ["auto", "png", "svg", "both"],
+                    "description": "auto: PNG when Chromium is found, else SVG (default: the config's render.format)"},
+         "layout": {"type": "string", "enum": ["auto", "chromium", "estimate"],
+                    "description": "estimate lays text out without a browser (default: the config's render.layout)"},
+         "crops": {"type": "boolean", "description": "also write one close-up image per ink cluster"},
          "images": {"type": "boolean", "default": True, "description": "return page images inline"}},
          "required": ["note"]}, "annotations": {"readOnlyHint": True}},
     {"name": "inkback_read_round", "title": "Read a review round",
@@ -282,7 +287,10 @@ class Server:
         return self.result(core.queue(a["note"], a.get("title"), self.ctx.vault, owner=a.get("owner")))
 
     def t_render(self, a: dict) -> dict:
-        res = core.render(a["note"], None, self.ctx.vault, editor=self.ctx.editor, fmt=a.get("format") or "auto")
+        cfg = self.ctx.config
+        res = core.render(a["note"], None, self.ctx.vault, editor=self.ctx.editor,
+                          fmt=a.get("format") or cfg.render_format, layout=a.get("layout") or cfg.render_layout,
+                          crops=cfg.render_crops if a.get("crops") is None else bool(a["crops"]))
         imgs = _image_blocks(res.get("pngs") or res.get("svgs") or []) if a.get("images", True) else []
         return self.result(res, imgs)
 

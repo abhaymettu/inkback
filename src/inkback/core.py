@@ -19,7 +19,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypeGuard
@@ -735,7 +735,9 @@ SHIFT_JS = r"""
 (function(){
   const m = /y=([0-9.]+)/.exec(location.hash);
   const y = m ? parseFloat(m[1]) : 0;
-  document.getElementById('page').style.top = (HDR - y) + 'px';
+  const crop = /c=1/.test(location.hash);
+  if (crop) document.getElementById('hdr').style.display = 'none';
+  document.getElementById('page').style.top = ((crop ? 0 : HDR) - y) + 'px';
   const h = /p=([0-9]+)/.exec(location.hash);
   if (h && window.PAGES) document.getElementById('hdr').textContent = window.PAGES[+h[1]];
 })();
@@ -977,13 +979,225 @@ def stroke_svg(it: Item) -> str:
     )
 
 
-def ink_svg(items: list[Item], width: float, height: float) -> str:
-    hl = [stroke_svg(i) for i in items if i.placed.stroke.tool == "highlighter"]
-    pen = [stroke_svg(i) for i in items if i.placed.stroke.tool != "highlighter"]
+def ink_groups(items: list[Item], prior: frozenset[str] | None = None) -> str:
+    """Highlighters under pens, as the plugin draws them. Strokes whose ids are in `prior` (ink from earlier rounds)
+    are drawn at PRIOR_OPACITY so this round's ink stands out."""
+    def layer(sel: list[Item]) -> str:
+        hl = "".join(stroke_svg(i) for i in sel if i.placed.stroke.tool == "highlighter")
+        pen = "".join(stroke_svg(i) for i in sel if i.placed.stroke.tool != "highlighter")
+        return f'<g style="mix-blend-mode:multiply">{hl}</g><g>{pen}</g>'
+    if not prior:
+        return layer(items)
+    old = [i for i in items if i.placed.stroke.id in prior]
+    new = [i for i in items if i.placed.stroke.id not in prior]
+    return f'<g class="prior" opacity="{PRIOR_OPACITY}">{layer(old)}</g><g class="new">{layer(new)}</g>'
+
+
+def ink_svg(items: list[Item], width: float, height: float, prior: frozenset[str] | None = None) -> str:
     return (
         f'<svg id="ink" xmlns="http://www.w3.org/2000/svg" width="{_fmt(width)}" height="{_fmt(height)}">'
-        f'<g style="mix-blend-mode:multiply">{"".join(hl)}</g><g>{"".join(pen)}</g></svg>'
+        f'{ink_groups(items, prior)}</svg>'
     )
+
+
+# ---------------------------------------------------------------------------------------------
+# Text-model layout and SVG pages (no browser)
+# ---------------------------------------------------------------------------------------------
+
+SANS = "'DejaVu Sans', 'Helvetica Neue', Arial, sans-serif"
+MONO = "'DejaVu Sans Mono', monospace"
+SANS_ADVANCE = 0.56  # mean advance of DejaVu Sans, in em
+MONO_ADVANCE = 0.602  # DejaVu Sans Mono advance, in em
+CROP_PAD = 28.0  # px of context above and below a cluster in its close-up
+PRIOR_OPACITY = 0.4  # ink from earlier rounds, when a render is told which strokes are old
+
+
+@dataclass(frozen=True)
+class LineStyle:
+    size: float  # font size, px
+    height: float  # one row, px
+    bold: bool = False
+    mono: bool = False
+    fill: str = "#1f1f1f"
+    background: str | None = None
+    indent: float = 0.0
+    quote: bool = False
+    rule: bool = False
+
+
+def line_style(raw: str, kind: str) -> LineStyle:
+    """The CSS above, reduced to what the estimator and the SVG writer need for one line."""
+    if kind == "fm":
+        return LineStyle(13.5, 22, mono=True, fill="#6b6b6b", background="#f6f6f6")
+    if kind in ("code", "fence"):
+        return LineStyle(13.5, 22, mono=True, fill="#9a9a9a" if kind == "fence" else "#1f1f1f", background="#f4f4f4")
+    if HR.match(raw):
+        return LineStyle(16, 24, rule=True)
+    m = re.match(r"^\s{0,3}(#{1,6})(\s+|$)", raw)
+    if m and HEADING.match(raw):
+        lvl = len(m.group(1))
+        size, height = {1: (26, 36), 2: (22, 32), 3: (19, 28)}.get(lvl, (16, 24))
+        return LineStyle(size, height, bold=True)
+    q = re.match(r"^(\s*>\s?)+", raw)
+    if q:
+        return LineStyle(16, 24, fill="#444444", indent=15, quote=True)
+    return LineStyle(16, 24)
+
+
+def _hidden_prefix(raw: str, kind: str) -> int:
+    """Characters the HTML view does not show at the start of a line: heading hashes and quote markers."""
+    if kind != "text":
+        return 0
+    m = re.match(r"^\s{0,3}#{1,6}(\s+|$)", raw)
+    if m and HEADING.match(raw):
+        return m.end()
+    q = re.match(r"^(\s*>\s?)+", raw)
+    return q.end() if q else 0
+
+
+def _shown_word(tok: str, first: bool, raw: str) -> str:
+    """A word as the HTML view shows it: list markers as bullets and boxes, inline markup stripped."""
+    if tok.isspace():
+        return ""
+    if first and tok in ("-", "*", "+") and re.match(r"^\s*[-*+]\s", raw):
+        return "\u2022"
+    if tok in ("[x]", "[X]"):
+        return "\u2611"
+    if tok in ("[", "[/]", "[-]") and re.match(r"^\s*[-*+]\s+\[[ /-]\]", raw):
+        return "\u2610"
+    if tok == "]" and re.match(r"^\s*[-*+]\s+\[ \]", raw):
+        return ""
+    return tok.strip("`*") or tok
+
+
+def estimate_layout(doc: Doc) -> dict:
+    """A layout in the measurer's raw shape, computed from the text alone: fixed per-style advances and greedy word
+    wrap at the column width. Anchors, clusters and line numbers come from the text model either way; only pixel
+    positions are approximate, and ink is placed on this same layout, so marks stay on their words."""
+    kinds = line_kinds(doc.note_lines)
+    after: dict[int, list[Space]] = {}
+    for sp, d in doc.slots:
+        after.setdefault(d, []).append(sp)
+    width = float(doc.content_width)
+    y = 0.0
+    lines: dict[str, list[float]] = {}
+    spaces: dict[str, float] = {}
+    words: dict[str, list[list[Any]]] = {}
+    pos: dict[int, list[tuple[float, float]]] = {}  # line -> per char (x, y), plus one past the end
+    for i, raw in enumerate(doc.note_lines):
+        st = line_style(raw, kinds[i])
+        adv = st.size * (MONO_ADVANCE if st.mono else SANS_ADVANCE)
+        x, row = st.indent, 0
+        cps: list[tuple[float, float]] = []
+        ws: list[list[Any]] = []
+        hide = _hidden_prefix(raw, kinds[i])
+        for _ in range(hide):
+            cps.append((x, y))
+        for m in re.finditer(r"\S+|\s+", raw[hide:]):
+            tok = m.group(0)
+            w = len(tok) * adv
+            if not tok.isspace() and x > st.indent and x + w > width:
+                x, row = st.indent, row + 1
+            start = (x, row)
+            for _ in tok:
+                if x + adv > width + 0.01 and x > st.indent and not tok.isspace():
+                    x, row = st.indent, row + 1
+                cps.append((x, y + row * st.height))
+                x += adv
+            shown = _shown_word(tok, m.start() == 0 and hide == 0 and kinds[i] == "text", raw)
+            if shown:
+                ws.append([shown, hide + m.start(), start[0], y + start[1] * st.height + 2, min(w, width - start[0]),
+                           st.height - 4])
+        cps.append((x, y + row * st.height))
+        pos[i] = cps
+        h = (row + 1) * st.height
+        lines[str(i)] = [y, h]
+        words[str(i)] = ws
+        y += h
+        for sp in after.get(i, []):
+            spaces[sp.id] = y
+            y += sp.height
+    if not doc.note_lines:
+        for sp, _ in doc.slots:
+            spaces[sp.id] = y
+            y += sp.height
+
+    def at(line: int, ch: int) -> tuple[float, float]:
+        cps = pos.get(line) or [(0.0, lines.get(str(line), [0.0])[0])]
+        return cps[max(0, min(ch, len(cps) - 1))]
+
+    chars = {c["key"]: [at(c["line"], c["ch"])[0], at(c["line"], c["ch"])[1] + 2] for c in doc.char_reqs}
+    ranges: dict[str, list[list[float]]] = {}
+    for q in doc.range_reqs:
+        rects: list[list[float]] = []
+        rh = line_style(doc.note_lines[q["line"]], kinds[q["line"]]).height if q["line"] < len(kinds) else 24
+        for ch in range(q["from"], q["to"]):
+            (x0, y0), (x1, y1) = at(q["line"], ch), at(q["line"], ch + 1)
+            right = x1 if y1 == y0 else x0 + (x1 - x0 if x1 > x0 else 8)
+            if rects and rects[-1][1] == y0 + 2:
+                rects[-1][2] = right - rects[-1][0]
+            else:
+                rects.append([x0, y0 + 2, right - x0, rh - 4])
+        ranges[q["key"]] = [r for r in rects if r[2] > 0.5]
+    return {"lines": lines, "spaces": spaces, "chars": chars, "ranges": ranges, "words": words, "height": y}
+
+
+def _attr(v: str) -> str:
+    return html.escape(v, quote=True)
+
+
+def svg_content(doc: Doc, lay: Layout, items: list[Item], left: float, top: float,
+                prior: frozenset[str] | None = None) -> str:
+    """Note text and ink as SVG, in page coordinates. Each word sits on its measured box (textLength), so the text
+    lines up with the ink whether the layout came from Chromium or from estimate_layout."""
+    kinds = line_kinds(doc.note_lines)
+    cw = doc.content_width
+    out: list[str] = []
+    for i, raw in enumerate(doc.note_lines):
+        t, h = lay.lines.get(i, (0.0, 0.0))
+        st = line_style(raw, kinds[i])
+        y = top + t
+        if st.background:
+            out.append(f'<rect x="{_fmt(left)}" y="{_fmt(y)}" width="{cw}" height="{_fmt(h)}" fill="{st.background}"/>')
+        if st.quote:
+            out.append(f'<rect x="{_fmt(left)}" y="{_fmt(y)}" width="3" height="{_fmt(h)}" fill="#c8c8c8"/>')
+        if st.rule:
+            out.append(f'<line x1="{_fmt(left)}" y1="{_fmt(y + 11.5)}" x2="{_fmt(left + cw)}" y2="{_fmt(y + 11.5)}" '
+                       f'stroke="#d9d9d9"/>')
+        base = st.height * 0.5 + st.size * 0.36
+        out.append(f'<text x="{_fmt(left - 28)}" y="{_fmt(y + st.height * 0.5 + 4)}" text-anchor="end" font-size="11" '
+                   f'font-family="{MONO}" fill="#8a8a8a">{i + 1}</text>')
+        fam = MONO if st.mono else SANS
+        weight = ' font-weight="700"' if st.bold else ""
+        for w, _ch, x, wy, ww, wh in lay.words.get(i, []):
+            row_top = wy - 2 if wh < st.height else wy
+            fit = f' textLength="{_fmt(ww)}" lengthAdjust="spacingAndGlyphs"' if ww > 0.5 else ""
+            out.append(f'<text x="{_fmt(left + x)}" y="{_fmt(top + row_top + base)}" font-size="{_fmt(st.size)}" '
+                       f'font-family="{fam}"{weight} fill="{st.fill}"{fit}>{html.escape(w)}</text>')
+    for sp, _ in doc.slots:
+        sy = lay.spaces.get(sp.id)
+        if sy is not None:
+            out.append(f'<rect x="{_fmt(left + 0.5)}" y="{_fmt(top + sy + 0.5)}" width="{cw - 1}" height="{sp.height - 1}" '
+                       f'rx="4" fill="#fcfcfc" stroke="#c9c9c9" stroke-dasharray="4 3"/>')
+    out.append(f'<g transform="translate({_fmt(left)},{_fmt(top)})">{ink_groups(items, prior)}</g>')
+    return "".join(out)
+
+
+def svg_page(content: str, page_w: float, y0: float, y1: float, total_h: float, header: str | None) -> str:
+    """One page: a viewBox over the band [y0, y1) of the full drawing, under a header bar when header is given."""
+    hh = HEADER_H if header is not None else 0
+    vb_y = y0 - hh
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{_fmt(page_w)}" height="{_fmt(hh + y1 - y0)}" '
+             f'viewBox="0 {_fmt(vb_y)} {_fmt(page_w)} {_fmt(hh + y1 - y0)}">',
+             f'<rect x="0" y="{_fmt(min(0.0, vb_y))}" width="{_fmt(page_w)}" height="{_fmt(total_h + hh)}" fill="#ffffff"/>',
+             content]
+    if header is not None:
+        parts.append(f'<rect x="0" y="{_fmt(vb_y)}" width="{_fmt(page_w)}" height="{HEADER_H}" fill="#f3f3f3"/>'
+                     f'<line x1="0" y1="{_fmt(y0 - 0.5)}" x2="{_fmt(page_w)}" y2="{_fmt(y0 - 0.5)}" stroke="#dddddd"/>'
+                     f'<text x="14" y="{_fmt(vb_y + 19)}" font-size="12" font-family="{MONO}" '
+                     f'fill="#555555">{html.escape(header)}</text>')
+    parts.append("</svg>\n")
+    return "".join(parts)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1190,7 +1404,22 @@ def render(
     page_h: float = PAGE_MAX_H,
     editor: Any = None,
     fmt: str = "auto",
+    crops: bool = False,
+    prior_strokes: Iterable[str] | None = None,
+    layout: str = "auto",
 ) -> dict:
+    """Render a note and its ink to pages plus anchored.json.
+
+    fmt: "png" (Chromium measure + screenshots), "svg" (vector pages; Chromium measures when present, else
+    estimate_layout), "both", or "auto" (PNG when Chromium is found and screenshot is on, else SVG).
+    crops: also write one close-up per ink cluster ({slug}.cN.png or .svg).
+    prior_strokes: stroke ids from earlier rounds; those strokes are drawn faded and clusters say which ink is new.
+    layout: "chromium", "estimate" (text model, no browser) or "auto" (Chromium when found). PNG needs Chromium.
+    """
+    if fmt not in ("auto", "png", "svg", "both"):
+        raise ReviewError(f"render format must be auto, png, svg or both, got {fmt!r}")
+    if layout not in ("auto", "chromium", "estimate"):
+        raise ReviewError(f"render layout must be auto, chromium or estimate, got {layout!r}")
     vault = vault or vault_root()
     editor = editor or default_editor(vault)
     info = resolve(note, vault, editor)
@@ -1201,13 +1430,31 @@ def render(
     slug = slugify(info["note"])
     out = Path(out_dir) if out_dir else state_dir() / "renders" / slug
     out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob(f"{slug}.p*.png"):
-        old.unlink()
+    for pat in (f"{slug}.p*.png", f"{slug}.p*.svg", f"{slug}.c*.png", f"{slug}.c*.svg"):
+        for old in out.glob(pat):
+            old.unlink()
+    chrome = None if layout == "estimate" and fmt in ("auto", "svg") else find_chrome()
+    if layout == "chromium" and chrome is None:
+        raise ReviewError("layout chromium asked for, but no Chromium found (set INKBACK_CHROME)")
+    want_png = fmt in ("png", "both") or (fmt == "auto" and screenshot and chrome is not None)
+    want_svg = fmt in ("svg", "both") or (fmt == "auto" and not want_png)
+    if want_png and not screenshot:
+        want_png = False
+        want_svg = True
+    if want_png and chrome is None:
+        raise ReviewError("no Chromium found for PNG pages (set INKBACK_CHROME, install Playwright's "
+                          "chromium-headless-shell, or render with --format svg)")
+    prior = frozenset(str(x) for x in prior_strokes) if prior_strokes is not None else None
 
     doc = build_doc(lines, ink)
     with tempfile.TemporaryDirectory(prefix="inkback-") as td:
         work = Path(td)
-        raw = (measurer or chrome_measure)(measure_html(doc), work)
+        if measurer is not None:
+            engine, raw = "custom", measurer(measure_html(doc), work)
+        elif chrome is not None and layout != "estimate":
+            engine, raw = "chromium", chrome_measure(measure_html(doc), work)
+        else:
+            engine, raw = "estimate", estimate_layout(doc)
         lay = layout_from_raw(raw)
         items = place_items(doc, lay)
 
@@ -1239,7 +1486,8 @@ def render(
             ls = lines_in_band(lay, a - top, b - top)
             page_meta.append({
                 "index": k + 1,
-                "png": f"{slug}.p{k + 1}.png",
+                "png": f"{slug}.p{k + 1}.png" if want_png else None,
+                "svg": f"{slug}.p{k + 1}.svg" if want_svg else None,
                 "lines": [ls[0] + 1, ls[-1] + 1] if ls else [],
                 "y": [round(a, 1), round(b, 1)],
                 "width_px": page_w * SCALE,
@@ -1249,6 +1497,7 @@ def render(
         # anchored index
         line_text = lambda i: lines[i] if 0 <= i < len(lines) else ""
         clusters = []
+        bands: list[tuple[float, float]] = []
         for ci, g in enumerate(groups):
             its = [items[i] for i in g]
             x0 = min(i.bbox[0] for i in its)
@@ -1267,7 +1516,7 @@ def render(
                         rq = next(r for r in doc.range_reqs if r["key"] == k)
                         hl_text.append(lines[rq["line"]][rq["from"]:rq["to"]])
             anchor_lines = sorted({it.placed.line + 1 for it in its})
-            entry = {
+            entry: dict[str, Any] = {
                 "id": f"c{ci + 1}",
                 "page": page_of(y0),
                 "lines": [n + 1 for n in covered] if not in_space else [],
@@ -1280,6 +1529,7 @@ def render(
                 "tools": sorted({it.placed.stroke.tool for it in its}),
                 "colors": sorted({it.placed.stroke.color for it in its}),
                 "stroke_ids": [it.placed.stroke.id for it in its],
+                "new_strokes": sum(1 for it in its if prior is None or it.placed.stroke.id not in prior),
                 "bbox": [round(x0, 1), round(y0, 1), round(x1 - x0, 1), round(y1 - y0, 1)],
                 "words_under": words[:40],
                 "highlighted_text": hl_text,
@@ -1290,6 +1540,12 @@ def render(
                 entry["after_line"] = disp + 1 if disp is not None else None
                 if disp is not None:
                     entry["text"] = {str(disp + 1): snippet(line_text(disp))}
+            entry["new"] = entry["new_strokes"] > 0
+            band = (round(max(0.0, top + y0 - CROP_PAD), 1), round(min(float(total_h), top + y1 + CROP_PAD), 1))
+            bands.append(band)
+            entry["crop"] = {"y": list(band),
+                             "png": f"{slug}.c{ci + 1}.png" if crops and want_png else None,
+                             "svg": f"{slug}.c{ci + 1}.svg" if crops and want_svg else None}
             clusters.append(entry)
 
         anchored = {
@@ -1301,6 +1557,9 @@ def render(
             "sidecar_malformed": ink.malformed,
             "strokes_dropped": ink.dropped,
             "ink_version": ink.version,
+            "layout_engine": engine,
+            "formats": [f for f, on in (("png", want_png), ("svg", want_svg)) if on],
+            "prior_strokes": len(prior) if prior is not None else None,
             "content_width": doc.content_width,
             "rendered_at": _dt.datetime.now().astimezone().isoformat(timespec="seconds"),
             "line_numbers": "1-based, as in the PNG gutter and in Obsidian",
@@ -1315,7 +1574,7 @@ def render(
         }
 
         # final html + screenshots
-        svg = ink_svg(items, doc.content_width, content_h)
+        svg = ink_svg(items, doc.content_width, content_h, prior)
         body = doc_body_html(doc, left, top).replace("<!--INK-->", svg)
         n_pages = len(pages)
         headers = []
@@ -1328,11 +1587,23 @@ def render(
             f"{SHIFT_JS}</script></body></html>"
         )
         (out / f"{slug}.render.html").write_text(final, encoding="utf-8")
-        pngs = []
-        if screenshot:
-            chrome = find_chrome()
-            if not chrome:
-                raise ReviewError("no Chromium found for the screenshot pass")
+        pngs: list[str] = []
+        svgs: list[str] = []
+        crop_files: list[str] = []
+        if want_svg:
+            content = svg_content(doc, lay, items, left, top, prior)
+            for k, (a, b) in enumerate(pages):
+                p = out / page_meta[k]["svg"]
+                p.write_text(svg_page(content, page_w, a, b, total_h, headers[k]), encoding="utf-8")
+                svgs.append(str(p))
+            if crops:
+                for ci, (a, b) in enumerate(bands):
+                    p = out / f"{slug}.c{ci + 1}.svg"
+                    p.write_text(svg_page(content, page_w, a, b, total_h, None), encoding="utf-8")
+                    if not want_png:
+                        crop_files.append(str(p))
+        if want_png:
+            assert chrome is not None
             src = work / "render.html"
             src.write_text(final, encoding="utf-8")
             for k, (a, b) in enumerate(pages):
@@ -1347,10 +1618,22 @@ def render(
                 if not png.is_file():
                     raise ReviewError(f"screenshot failed for page {k + 1}: {r.stderr.strip()[-400:]}")
                 pngs.append(str(png))
+            for ci, (a, b) in enumerate(bands if crops else []):
+                png = out / f"{slug}.c{ci + 1}.png"
+                url = src.as_uri() + f"#y={a}&c=1"
+                r = subprocess.run(
+                    _chrome_base(chrome) + [f"--force-device-scale-factor={SCALE}", f"--window-size={page_w},{math.ceil(b - a)}",
+                                            "--virtual-time-budget=2000", f"--screenshot={png}", url],
+                    check=False, capture_output=True, text=True, timeout=120,
+                )
+                if not png.is_file():
+                    raise ReviewError(f"crop screenshot failed for cluster c{ci + 1}: {r.stderr.strip()[-400:]}")
+                crop_files.append(str(png))
         aj = out / f"{slug}.anchored.json"
         aj.write_text(json.dumps(anchored, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    return {"anchored": str(aj), "pngs": pngs, "pages": len(pages), "clusters": len(clusters), "strokes": len(ink.strokes),
-            "sidecar_exists": side_text is not None, "malformed": ink.malformed, "out": str(out)}
+    return {"anchored": str(aj), "pngs": pngs, "svgs": svgs, "crops": crop_files, "pages": len(pages),
+            "clusters": len(clusters), "new_clusters": sum(1 for c in clusters if c["new"]), "strokes": len(ink.strokes),
+            "layout_engine": engine, "sidecar_exists": side_text is not None, "malformed": ink.malformed, "out": str(out)}
 
 
 # ---------------------------------------------------------------------------------------------

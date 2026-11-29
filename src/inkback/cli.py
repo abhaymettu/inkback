@@ -36,6 +36,11 @@ def build_parser() -> argparse.ArgumentParser:
     rd = sub.add_parser("render", help="render note text + ink to line-numbered PNG pages and an anchored JSON index")
     rd.add_argument("note")
     rd.add_argument("--out")
+    rd.add_argument("--format", choices=list(_config.RENDER_FORMATS),
+                    help="png, svg, both, or auto: PNG when Chromium is found, else SVG (default: config, else auto)")
+    rd.add_argument("--layout", choices=list(_config.RENDER_LAYOUTS),
+                    help="chromium, estimate (text model, no browser) or auto (default: config, else auto)")
+    rd.add_argument("--crops", action="store_true", default=None, help="also write one close-up per ink cluster")
     rd.add_argument("--json", action="store_true")
     pd = sub.add_parser("pending", help="list notes with new or changed ink (read-only)")
     pd.add_argument("--mark-seen", nargs="+", metavar="NOTE")
@@ -159,13 +164,16 @@ def _run(a: argparse.Namespace, ctx: loop.Context) -> int:
                 print("(no ink yet)", file=sys.stderr)
         return 0 if res["exists"] else 3
     elif a.cmd == "render":
-        res = core.render(a.note, Path(a.out).expanduser() if a.out else None, vault, editor=ed)
+        cfg = ctx.config
+        res = core.render(a.note, Path(a.out).expanduser() if a.out else None, vault, editor=ed,
+                          fmt=a.format or cfg.render_format, layout=a.layout or cfg.render_layout,
+                          crops=cfg.render_crops if a.crops is None else a.crops)
         if not _out(a, res):
             if not res["sidecar_exists"]:
                 print("note: no ink sidecar yet, rendered text only", file=sys.stderr)
             if res["malformed"]:
                 print("warning: sidecar is malformed, rendered what could be read", file=sys.stderr)
-            for p in res["pngs"]:
+            for p in res["pngs"] + res["svgs"] + res["crops"]:
                 print(p)
             print(res["anchored"])
     elif a.cmd == "pending":

@@ -24,6 +24,7 @@ from .core import ReviewError
 CONFIG_NAMES = ("inkback.toml", ".inkback.toml")
 CALLOUT_STYLES = ("obsidian", "github", "blockquote", "template")
 RENDER_FORMATS = ("auto", "png", "svg", "both")
+RENDER_LAYOUTS = ("auto", "chromium", "estimate")
 HOOK_TYPES = ("shell", "webhook", "file", "python")
 HOOK_EVENTS = ("ink", "approved")
 
@@ -73,6 +74,8 @@ class Config:
     approve_text: str = "Approve and go forward"
     archive_dir: Path | None = None
     render_format: str = "auto"
+    render_layout: str = "auto"
+    render_crops: bool = False
     hooks: tuple[HookSpec, ...] = ()
     routes: tuple[Route, ...] = ()
     sources: tuple[str, ...] = ()
@@ -163,7 +166,7 @@ _SECTIONS = {
     "reply": {"callout", "template", "wait_s"},
     "prompt": {"template"},
     "approve": {"text", "archive_dir"},
-    "render": {"format"},
+    "render": {"format", "layout", "crops"},
 }
 _HOOK_KEYS = {"type", "name", "command", "url", "secret_env", "headers", "dir", "entry", "timeout_s", "events"}
 _ROUTE_KEYS = {"glob", "owner", "hooks"}
@@ -282,6 +285,14 @@ def parse(data: dict[str, Any], src: str, base: Path, cfg: Config | None = None)
         if rd["format"] not in RENDER_FORMATS:
             raise ConfigError(f"{src}: render.format must be one of {', '.join(RENDER_FORMATS)}, got {rd['format']!r}")
         upd["render_format"] = rd["format"]
+    if "layout" in rd:
+        if rd["layout"] not in RENDER_LAYOUTS:
+            raise ConfigError(f"{src}: render.layout must be one of {', '.join(RENDER_LAYOUTS)}, got {rd['layout']!r}")
+        upd["render_layout"] = rd["layout"]
+    if "crops" in rd:
+        if not isinstance(rd["crops"], bool):
+            raise ConfigError(f"{src}: render.crops must be true or false, got {rd['crops']!r}")
+        upd["render_crops"] = rd["crops"]
     if "hooks" in data:
         if not isinstance(data["hooks"], list):
             raise ConfigError(f"{src}: hooks must be an array of tables ([[hooks]])")
@@ -338,6 +349,12 @@ def apply_env(cfg: Config, env: dict[str, str] | None = None) -> Config:
         if env["INKBACK_FORMAT"] not in RENDER_FORMATS:
             raise ConfigError(f"INKBACK_FORMAT must be one of {', '.join(RENDER_FORMATS)}")
         upd["render_format"] = env["INKBACK_FORMAT"]
+    if env.get("INKBACK_LAYOUT"):
+        if env["INKBACK_LAYOUT"] not in RENDER_LAYOUTS:
+            raise ConfigError(f"INKBACK_LAYOUT must be one of {', '.join(RENDER_LAYOUTS)}")
+        upd["render_layout"] = env["INKBACK_LAYOUT"]
+    if env.get("INKBACK_CROPS"):
+        upd["render_crops"] = env["INKBACK_CROPS"].strip().lower() in ("1", "true", "yes", "on")
     return replace(cfg, **upd) if upd else cfg
 
 

@@ -59,4 +59,42 @@ Coordinates: `x` relative to the left edge of `.cm-content`, `y` relative to the
 - Highlighters are drawn beneath pens, each group in file order; highlighter alpha 0.35, multiply on light paper (`src/inkRender.ts:25-26`, `:40-73`).
 - Ballpoint/dashed: smooth quadratic-midpoint centerline (`curvePath`, `src/smoothing.ts:362-423`), straight segments for shapes (`polylinePath`, `:352-359`), round caps and joins, width = `size` (`src/inkRender.ts:59-65`).
 - Dashed: dash `max(0.5, 7k - size)`, gap `5k + size`, `k = max(1, size/1.6)`, after dropping points closer than 1.5 px (`src/geometry.ts:55-69`, `src/smoothing.ts:58`, `:333-349`).
-- Notes-style pens and freehand highlighters are filled perfect-freehand outlines in the plugin (`src/geometry.ts:104-130`); `inkback` approximates them as a round-capped centerline of width `size` (notes pens scaled by pressure). Positions are exact, only the outline taper differs.
+- Notes-style pens and freehand highlighters are filled perfect-freehand outlines in the plugin (`src/geometry.ts:104-130`); `inkback` approximates them as a round-capped centerline of width `size` (notes pens scaled by pressure). Positions match the plugin exactly; the plugin tapers the outline with pressure and inkback does not.
+
+## Render output (`inkback render`)
+
+`render` writes into its output folder, named by the note's slug:
+
+| File | When |
+|---|---|
+| `{slug}.pN.png` | format `png`, `both`, or `auto` with Chromium found; 2x device scale |
+| `{slug}.pN.svg` | format `svg`, `both`, or `auto` without Chromium |
+| `{slug}.cN.png` / `.svg` | `--crops`: one horizontal band per cluster, `CROP_PAD` (28 px) above and below |
+| `{slug}.render.html` | always; the page Chromium screenshots |
+| `{slug}.anchored.json` | always |
+
+Layout engines (`layout_engine` in anchored.json): `chromium` measures every line, word, character and range in a headless browser; `estimate` computes them from the text with fixed per-style advances and greedy word wrap, for machines without a browser; `custom` is a caller-supplied measurer. Anchors, line numbers and clusters come from the text model under every engine. Ink is placed on the same layout as the text, so marks stay on their words; under `estimate` the page geometry approximates Obsidian's.
+
+`anchored.json` top-level keys: `note`, `sidecar`, `sidecar_exists`, `sidecar_sha256`, `sidecar_malformed`, `strokes_dropped`, `ink_version`, `layout_engine`, `formats`, `prior_strokes` (count of stroke ids from earlier rounds, `null` on a first render), `content_width`, `rendered_at`, `strokes`, `spaces[]`, `pages[]`, `clusters[]`.
+
+`pages[]`: `{index, png, svg, lines: [first, last], y: [top, bottom], width_px, height_px}`; `png` or `svg` is `null` when that format was not written.
+
+`clusters[]` (strokes whose padded boxes touch, 10 px):
+
+| Key | Meaning |
+|---|---|
+| `id` | `c1`, `c2`, ... in document order |
+| `page` | page holding the cluster's top |
+| `lines` | 1-based lines with words under the ink (falls back to `touches_lines`) |
+| `touches_lines` | lines whose band the ink overlaps |
+| `anchor_lines`, `anchor_status` | sidecar anchors after resolution: `exact`, `moved` or `clamped` |
+| `in_space`, `after_line` | drawing-space id and the line it follows, for ink in a space |
+| `position` | `over text`, `margin` or `drawing space` |
+| `hints` | per stroke: `horizontal line`, `vertical line`, `text highlight`, `freehand`, ... |
+| `tools`, `colors`, `stroke_ids` | from the sidecar |
+| `new_strokes`, `new` | strokes not in `prior_strokes`; with prior ids given, earlier ink is drawn at 40% opacity |
+| `bbox` | `[x, y, w, h]` in content coordinates |
+| `words_under` | up to 40 `{word, line, ch}` under the cluster's box |
+| `highlighted_text` | text under highlighter strokes snapped to typed text |
+| `text` | `{line: snippet}` for the lines above |
+| `crop` | `{y: [top, bottom], png, svg}` in page coordinates; file names `null` without `--crops` |
