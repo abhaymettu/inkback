@@ -66,7 +66,7 @@ class ShellHook:
     def __init__(self, command: str, timeout_s: float | None = None, events: tuple[str, ...] = HOOK_EVENTS) -> None:
         self.command = command
         self.target = command
-        self.timeout_s = timeout_s or HOOK_TIMEOUT_S
+        self.timeout_s = HOOK_TIMEOUT_S if timeout_s is None else timeout_s
         self.events = events
 
     def send(self, event: dict[str, Any]) -> bool:
@@ -98,7 +98,7 @@ class WebhookHook:
         self.target = url
         self.secret = secret
         self.headers = dict(headers or {})
-        self.timeout_s = timeout_s or WEBHOOK_TIMEOUT_S
+        self.timeout_s = WEBHOOK_TIMEOUT_S if timeout_s is None else timeout_s
         self.events = events
 
     def request(self, event: dict[str, Any]) -> urllib.request.Request:

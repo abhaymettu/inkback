@@ -174,16 +174,22 @@ def glob_match(pattern: str, path: str) -> bool:
 # ---------------------------------------------------------------------------------------------
 
 
-def user_config_path() -> Path:
-    base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+def _discovery(env: dict[str, str] | None, key: str) -> str | None:
+    """A file-discovery variable: from `env` when it has the key, else from the process environment."""
+    return env[key] if env is not None and key in env else os.environ.get(key)
+
+
+def user_config_path(env: dict[str, str] | None = None) -> Path:
+    base = _discovery(env, "XDG_CONFIG_HOME") or str(Path.home() / ".config")
     return Path(base).expanduser() / "inkback" / "inkback.toml"
 
 
-def find_project_config(start: Path | None = None, vault: Path | None = None) -> Path | None:
+def find_project_config(start: Path | None = None, vault: Path | None = None,
+                        env: dict[str, str] | None = None) -> Path | None:
     """$INKBACK_CONFIG, else the nearest inkback.toml / .inkback.toml from `start` upward, else one at the vault."""
-    env = os.environ.get("INKBACK_CONFIG")
-    if env:
-        p = Path(env).expanduser()
+    forced = _discovery(env, "INKBACK_CONFIG")
+    if forced:
+        p = Path(forced).expanduser()
         if not p.is_file():
             raise ConfigError(f"INKBACK_CONFIG points at {p}, which is not a file")
         return p
@@ -265,6 +271,12 @@ def _hook(src: str, i: int, raw: Any, base: Path, warn: list[str]) -> HookSpec:
     bad = [e for e in events if e not in HOOK_EVENTS]
     if bad:
         raise ConfigError(f"{where}: events can only list {', '.join(HOOK_EVENTS)}, got {', '.join(bad)}")
+    for k in ("name", "secret_env"):
+        if k in raw:
+            if not isinstance(raw[k], str) or not raw[k].strip():
+                raise ConfigError(f"{src}: hooks[{i}].{k} must be a non-empty string, got {raw[k]!r}")
+    if "timeout_s" in raw and (_num(where, "timeout_s", raw["timeout_s"]) <= 0):
+        raise ConfigError(f"{src}: hooks[{i}].timeout_s must be a positive number, got {raw['timeout_s']!r}")
     command = raw.get("command")
     if t == "shell" and command and (command.startswith("./") or command.startswith("../")):
         head, sep, rest = command.partition(" ")  # a script next to the config file, then its arguments
@@ -341,12 +353,16 @@ def parse(data: dict[str, Any], src: str, base: Path, cfg: Config | None = None)
         upd["vault"] = _path(base, _str(src, "vault", data["vault"]))
     ed = data.get("editor")
     if isinstance(ed, str):
-        upd["editor"] = ed
+        upd["editor"] = _str(src, "editor", ed)
     elif isinstance(ed, dict):
         if "name" in ed:
             upd["editor"] = _str(src, "editor.name", ed["name"])
-        if isinstance(ed.get("options"), dict):
+        if "options" in ed:
+            if not isinstance(ed["options"], dict):
+                raise ConfigError(f"{src}: editor.options must be a table, got {ed['options']!r}")
             upd["editor_options"] = {**cfg.editor_options, **ed["options"]}
+    elif ed is not None:
+        raise ConfigError(f"{src}: editor must be a name or an [editor] table, got {ed!r}")
     w = data.get("watch") or {}
     for k in ("debounce_s", "interval_s"):
         if k in w:
@@ -403,6 +419,8 @@ def parse(data: dict[str, Any], src: str, base: Path, cfg: Config | None = None)
                 if k not in _ROUTE_KEYS:
                     warn.append(f"{src}: routes[{i}]: unknown key {k!r}")
             hooks = _strs(src, f"routes[{i}].hooks", rr["hooks"]) if "hooks" in rr else None
+            if "owner" in rr and not isinstance(rr["owner"], str):
+                raise ConfigError(f"{src}: routes[{i}].owner must be a string, got {rr['owner']!r}")
             routes.append(Route(rr["glob"], rr.get("owner"), hooks))
         upd["routes"] = tuple(routes) + cfg.routes
     if upd.get("callout") == "template" and not (upd.get("callout_template") or cfg.callout_template):
@@ -420,6 +438,11 @@ def read_file(path: Path, cfg: Config | None = None) -> Config:
     return parse(data, str(path), path.parent, cfg)
 
 
+def with_editor(cfg: Config, name: str) -> dict[str, Any]:
+    """Fields for switching to editor `name`; [editor] options written for a different editor are dropped."""
+    return {"editor": name} if name == cfg.editor else {"editor": name, "editor_options": {}}
+
+
 _ENV_NUM = {"INKBACK_DEBOUNCE_S": "debounce_s", "INKBACK_INTERVAL_S": "interval_s", "INKBACK_WAIT_S": "wait_s"}
 
 
@@ -429,13 +452,15 @@ def apply_env(cfg: Config, env: dict[str, str] | None = None) -> Config:
     if env.get("INKBACK_VAULT"):
         upd["vault"] = Path(env["INKBACK_VAULT"]).expanduser()
     if env.get("INKBACK_EDITOR"):
-        upd["editor"] = env["INKBACK_EDITOR"]
+        upd.update(with_editor(cfg, env["INKBACK_EDITOR"]))
     for var, key in _ENV_NUM.items():
         if env.get(var):
             try:
                 upd[key] = float(env[var])
             except ValueError as e:
                 raise ConfigError(f"{var} must be a number, got {env[var]!r}") from e
+            if upd[key] < 0:
+                raise ConfigError(f"{var} must be a non-negative number, got {env[var]!r}")
     if env.get("INKBACK_CALLOUT"):
         if env["INKBACK_CALLOUT"] not in CALLOUT_STYLES[:3]:
             raise ConfigError(f"INKBACK_CALLOUT must be one of {', '.join(CALLOUT_STYLES[:3])}")
@@ -458,10 +483,10 @@ def load(vault: Path | None = None, start: Path | None = None, path: Path | None
     """Defaults, then the user file, then the project file (`path`, else discovered), then the environment.
     An explicit `vault` argument (a CLI flag or a library caller) wins over every layer."""
     cfg = Config()
-    up = user_config_path()
+    up = user_config_path(env)
     if user and up.is_file():
         cfg = read_file(up, cfg)
-    project = path or find_project_config(start, vault)
+    project = path or find_project_config(start, vault, env)
     if project is not None and str(project) not in cfg.sources:
         cfg = read_file(project, cfg)
     cfg = apply_env(cfg, env)
@@ -471,7 +496,7 @@ def load(vault: Path | None = None, start: Path | None = None, path: Path | None
         vroot = cfg.vault.expanduser()
         cfg = replace(cfg, vault=vroot)
         if path is None and project is None:
-            vp = find_project_config(None, vroot) if not os.environ.get("INKBACK_CONFIG") else None
+            vp = find_project_config(None, vroot, env) if not _discovery(env, "INKBACK_CONFIG") else None
             if vp is not None and str(vp) not in cfg.sources:
                 cfg = apply_env(read_file(vp, cfg), env)
                 cfg = replace(cfg, vault=vault or vroot)

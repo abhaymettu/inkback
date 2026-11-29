@@ -121,7 +121,7 @@ def load_context(a: argparse.Namespace) -> loop.Context:
     if cfg.vault is None:
         cfg = dataclasses.replace(cfg, vault=core.vault_root())
     if a.editor:
-        cfg = dataclasses.replace(cfg, editor=a.editor)
+        cfg = dataclasses.replace(cfg, **_config.with_editor(cfg, a.editor))
     return loop.Context(cfg.vault, cfg)
 
 

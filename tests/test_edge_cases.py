@@ -504,3 +504,40 @@ class TestDryRunFreshInk(LoopCase):
         self.assertIn("sidecar_skipped", dry)
         self.assertEqual(dry["displaced"], wet["displaced"])
         self.assertEqual(dry["after"], wet["after"])
+
+
+class TestConfigTypes(LoopCase):
+    def test_wrong_types_name_the_key(self) -> None:
+        cases = {
+            "editor": "editor = 123\n",
+            "editor.options": '[editor]\nname = "pencil-layer"\noptions = "bad"\n',
+            "hooks[0].name": '[[hooks]]\nname = 123\ncommand = "echo"\n',
+            "hooks[0].secret_env": '[[hooks]]\nurl = "https://x.test/h"\nsecret_env = 123\n',
+            "hooks[0].timeout_s": '[[hooks]]\ncommand = "echo"\ntimeout_s = 0\n',
+            "routes[0].owner": '[[routes]]\nglob = "**"\nowner = 123\n',
+        }
+        for key, text in cases.items():
+            with self.subTest(key):
+                p = self.v.write("inkback.toml", text)
+                with self.assertRaises(cf.ConfigError) as cm:
+                    cf.load(path=p, env={})
+                self.assertIn(key, str(cm.exception))
+
+    def test_env_argument_is_the_whole_environment(self) -> None:
+        p = self.v.write("elsewhere.toml", "[watch]\ndebounce_s = 4\n")
+        self.assertEqual(cf.load(env={"INKBACK_CONFIG": str(p)}).debounce_s, 4.0)
+        xdg = self.v.tmp / "xdg2"
+        (xdg / "inkback").mkdir(parents=True)
+        (xdg / "inkback" / "inkback.toml").write_text("[watch]\ninterval_s = 9\n")
+        self.assertEqual(cf.load(env={"XDG_CONFIG_HOME": str(xdg)}).interval_s, 9.0)
+
+    def test_negative_env_numbers_are_errors(self) -> None:
+        for var in ("INKBACK_DEBOUNCE_S", "INKBACK_INTERVAL_S", "INKBACK_WAIT_S"):
+            with self.subTest(var), self.assertRaises(cf.ConfigError):
+                cf.load(vault=self.v.root, env={var: "-1"})
+
+    def test_editor_override_drops_options_meant_for_another_editor(self) -> None:
+        p = self.v.write("inkback.toml", '[editor]\nname = "markdown-sidecar"\noptions = {suffix = ".ink.json"}\n')
+        self.assertEqual(cf.load(path=p, env={}).editor_options, {"suffix": ".ink.json"})
+        c = cf.load(path=p, env={"INKBACK_EDITOR": "pencil-layer"})
+        self.assertEqual((c.editor, c.editor_options), ("pencil-layer", {}))

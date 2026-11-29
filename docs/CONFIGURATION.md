@@ -12,7 +12,7 @@ Later layers override earlier ones, key by key:
 4. `INKBACK_*` environment variables
 5. command-line flags (`--vault`, `--editor`, and the per-command flags listed below)
 
-`[[hooks]]` accumulate across files: the project file's hooks run after the user file's. Two entries with one `name` or one target (command, url, dir or entry), in one file or across files, are an error that names both. `[[routes]]` from the project file are tried before the user file's. Relative paths in a file resolve against that file's folder. An unknown key is a warning, printed by `inkback config` and `inkback doctor`; a wrong type or an unknown enum value is an error that names the file and the key.
+`[[hooks]]` accumulate across files: the project file's hooks run after the user file's. Two entries with one `name` or one target (command, url, dir or entry), in one file or across files, are an error that names both. `[[routes]]` from the project file are tried before the user file's. Relative paths in a file resolve against that file's folder. An unknown key is a warning, printed by `inkback config` and `inkback doctor`; a wrong type, a negative number or an unknown enum value is an error that names the file (or the environment variable) and the key. `inkback.config.load(env=...)` takes the `INKBACK_*` settings from that mapping only; `INKBACK_CONFIG` and `XDG_CONFIG_HOME` come from it when present, else from the process environment.
 
 ## Keys
 
@@ -126,7 +126,7 @@ Each table is one delivery target for round events. `type` selects the adapter; 
 | `type` | all | `shell`, `webhook`, `file` or `python` |
 | `name` | all | label referenced by `[[routes]].hooks` |
 | `events` | all | subset of `["ink", "approved"]`; default both |
-| `timeout_s` | shell, webhook | default 120 for shell, 30 for webhook |
+| `timeout_s` | shell, webhook | seconds, greater than 0; default 120 for shell, 30 for webhook |
 | `command` | shell | run through the shell, event JSON on stdin, `INKBACK_*` variables set; exit 0 means delivered. A command starting `./` or `../` resolves against the config file's folder |
 | `url` | webhook | `http://` or `https://` endpoint; receives the event as a JSON POST; 2xx means delivered |
 | `secret_env` | webhook | name of the environment variable that holds the HMAC secret; the secret itself never appears in the file |
@@ -154,7 +154,7 @@ Frontmatter `review_owner` always takes precedence over a route's `owner`.
 |---|---|
 | `INKBACK_VAULT` | `vault` |
 | `INKBACK_CONFIG` | project file path (must exist) |
-| `INKBACK_EDITOR` | `editor` |
+| `INKBACK_EDITOR` | `editor`; `[editor] options` written for a different editor are dropped, as with `--editor` |
 | `INKBACK_DEBOUNCE_S` | `watch.debounce_s` |
 | `INKBACK_INTERVAL_S` | `watch.interval_s` |
 | `INKBACK_WAIT_S` | `reply.wait_s` |
