@@ -1,0 +1,211 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>inkback demo</title>
+<style>
+__FONTS__
+:root {
+  --bg: #ffffff; --bg2: #f6f6f7; --border: #e3e3e6; --text: #222222; --muted: #5c5c5c; --faint: #ababab;
+  --accent: #7f6df2; --code-bg: #f3f3f4; --hover: rgba(0,0,0,0.055);
+  --tip: 0, 158, 115; --tip-title: #00795a; --note: 0, 114, 178; --note-title: #005d91;
+  --ink: #0072B2;
+}
+* { box-sizing: border-box; }
+svg[viewBox="0 0 24 24"] { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+html, body { margin: 0; width: 1920px; height: 1200px; overflow: hidden; background: #d8d4cd; }
+body { font-family: "InterDemo", system-ui, sans-serif; -webkit-font-smoothing: antialiased; font-feature-settings: "cv11", "ss01"; }
+#backdrop { position: absolute; inset: 0; background:
+  radial-gradient(1200px 800px at 50% 42%, #f1eee9 0%, #e4e0d9 55%, #cfcac2 100%); }
+#stage { position: absolute; left: 0; top: 0; width: 1920px; height: 1200px; transform-origin: 0 0; }
+#device { position: absolute; left: 248px; top: 60px; width: 1424px; height: 1080px; border-radius: 58px;
+  background: linear-gradient(145deg, #e4e6ea 0%, #b9bdc4 35%, #dfe1e5 60%, #a9adb4 100%);
+  box-shadow: 0 50px 90px -30px rgba(40,32,20,0.45), 0 18px 36px -12px rgba(40,32,20,0.30), inset 0 0 0 1px rgba(255,255,255,0.55); }
+#bezel { position: absolute; inset: 3px; border-radius: 55px; background: #0c0c0e; }
+#camera-dot { position: absolute; left: 50%; top: 9px; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%;
+  background: radial-gradient(circle at 40% 40%, #2b3140, #07080a 70%); }
+#screen { position: absolute; left: 24px; top: 24px; width: 1376px; height: 1032px; border-radius: 32px; overflow: hidden;
+  background: var(--bg); color: var(--text); }
+
+/* iPadOS status bar */
+#status { position: absolute; left: 0; right: 0; top: 0; height: 24px; display: flex; align-items: center; padding: 0 22px 0 26px;
+  font-size: 14.5px; font-weight: 600; letter-spacing: -0.1px; z-index: 5; color: #111; }
+#status .date { margin-left: 8px; font-weight: 600; }
+#status .right { margin-left: auto; display: flex; align-items: center; gap: 7px; font-size: 13.5px; }
+
+/* sidebar */
+#sidebar { position: absolute; left: 0; top: 0; bottom: 0; width: 296px; background: var(--bg2); border-right: 1px solid var(--border); }
+.sb-top { position: absolute; top: 24px; left: 0; right: 0; height: 44px; display: flex; align-items: center; padding: 0 12px; gap: 6px; }
+.sb-tabs { display: flex; gap: 4px; margin-left: 10px; }
+.icon-btn { width: 32px; height: 30px; display: grid; place-items: center; border-radius: 6px; color: var(--muted); }
+.icon-btn.active { background: rgba(0,0,0,0.07); color: var(--text); }
+.icon-btn svg, .ic { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.sb-nav { position: absolute; top: 72px; left: 0; right: 0; height: 36px; display: flex; justify-content: center; gap: 10px; }
+.tree { position: absolute; top: 116px; left: 0; right: 0; padding: 0 10px; font-size: 14.5px; }
+.ti { height: 29px; display: flex; align-items: center; border-radius: 6px; padding-left: calc(10px + var(--d, 0) * 17px); position: relative; color: var(--text); white-space: nowrap; }
+.ti .chev { width: 15px; height: 15px; margin-right: 5px; color: var(--faint); stroke-width: 2; }
+.ti.file { color: #3b3b3b; padding-left: calc(30px + var(--d, 0) * 17px); }
+.ti.active { background: rgba(0,0,0,0.075); color: #111; font-weight: 500; }
+.ti .badge { margin-left: 7px; font-size: 10px; font-weight: 600; letter-spacing: .4px; color: var(--muted); background: rgba(0,0,0,0.06); padding: 1px 5px; border-radius: 4px; }
+.ti .guide { position: absolute; top: 0; bottom: 0; width: 1px; background: #e2e2e5; }
+.sb-bottom { position: absolute; bottom: 0; left: 0; right: 0; height: 52px; border-top: 1px solid var(--border); display: flex; align-items: center; padding: 0 16px 6px; font-size: 14.5px; font-weight: 600; gap: 6px; }
+.sb-bottom .sp { margin-left: auto; display: flex; gap: 4px; color: var(--muted); }
+
+/* main */
+#main { position: absolute; left: 296px; right: 0; top: 0; bottom: 0; background: var(--bg); }
+.tabstrip { position: absolute; top: 24px; left: 0; right: 0; height: 42px; background: var(--bg2); border-bottom: 1px solid var(--border); display: flex; align-items: flex-end; padding: 0 10px; gap: 4px; }
+.tab { height: 34px; width: 230px; background: var(--bg); border: 1px solid var(--border); border-bottom: none; border-radius: 8px 8px 0 0; display: flex; align-items: center; padding: 0 10px 0 14px; font-size: 13.5px; color: var(--text); position: relative; top: 1px; }
+.tab .x { margin-left: auto; width: 15px; height: 15px; color: var(--muted); }
+.tabstrip .plus { height: 34px; display: grid; place-items: center; width: 30px; color: var(--muted); }
+.tabstrip .end { margin-left: auto; height: 34px; display: grid; place-items: center; color: var(--muted); }
+.viewhdr { position: absolute; top: 66px; left: 0; right: 0; height: 44px; display: flex; align-items: center; padding: 0 12px; gap: 2px; }
+.viewhdr .crumb { position: absolute; left: 0; right: 0; text-align: center; font-size: 14px; color: var(--text); pointer-events: none; }
+.viewhdr .crumb span { color: var(--muted); }
+.viewhdr .acts { margin-left: auto; display: flex; gap: 2px; }
+.viewhdr .dim { color: #c4c4c8; }
+
+#scroller { position: absolute; top: 110px; left: 0; right: 0; bottom: 0; overflow: hidden; }
+#content { position: absolute; left: 188px; width: 700px; top: 26px; }
+.inline-title { font-size: 31px; font-weight: 700; letter-spacing: -0.6px; line-height: 1.2; margin: 0 0 14px; color: #1e1e1e; }
+
+/* properties */
+.props { margin: 0 0 14px; font-size: 14.5px; }
+.props .ph { display: flex; align-items: center; gap: 4px; color: var(--muted); font-weight: 600; font-size: 14.5px; height: 30px; }
+.props .ph svg { width: 15px; height: 15px; }
+.prow { display: flex; align-items: center; height: 32px; border-radius: 6px; }
+.prow .k { width: 168px; display: flex; align-items: center; gap: 8px; color: var(--muted); padding-left: 6px; }
+.prow .k svg { width: 16px; height: 16px; color: var(--faint); }
+.prow .v { color: var(--text); padding: 3px 8px; border-radius: 5px; position: relative; font-variant-numeric: tabular-nums; }
+.prow .v .flash { position: absolute; inset: 0; border-radius: 5px; background: rgba(127,109,242,0.16); opacity: 0; }
+.props .pend { height: 1px; background: var(--border); margin-top: 10px; }
+
+/* editor lines */
+.row { position: relative; display: flow-root; }
+.row[data-ins], .row[data-del], .row[data-add] { overflow: hidden; }
+.cm-line { font-size: 16.5px; line-height: 26px; min-height: 26px; color: var(--text); white-space: pre-wrap; }
+.h1 { font-size: 29px; line-height: 1.25; font-weight: 700; letter-spacing: -0.55px; padding: 6px 0 4px; color: #1c1c1c; }
+.h2 { font-size: 23px; line-height: 1.3; font-weight: 650; letter-spacing: -0.35px; padding: 12px 0 2px; color: #1f1f1f; }
+.li { padding-left: 26px; position: relative; }
+.li::before { content: ""; position: absolute; left: 9px; top: 11px; width: 5px; height: 5px; border-radius: 50%; background: #9a9aa0; }
+.task { padding-left: 28px; position: relative; }
+.cb { position: absolute; left: 2px; top: 5px; width: 17px; height: 17px; border-radius: 4px; border: 1.5px solid #b7b7bd; background: #fff; }
+.cb .fill { position: absolute; inset: -1.5px; border-radius: 4px; background: var(--accent); opacity: 0; display: grid; place-items: center; }
+.cb .fill svg { width: 13px; height: 13px; stroke: #fff; stroke-width: 3; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.task .tt { position: relative; }
+.task .strike { position: absolute; left: 0; top: 50%; height: 1.5px; background: #8f8f95; width: 0; }
+code, .code { font-family: "MonoDemo", ui-monospace, monospace; font-size: 14.5px; background: var(--code-bg); color: #2f2f35; padding: 2px 5px; border-radius: 4px; letter-spacing: -0.2px; }
+.chg { display: grid; }
+.chg > .old, .chg > .new { grid-area: 1 / 1; }
+.chg > .new { opacity: 0; }
+.row[data-chg] { border-radius: 5px; margin: 0 -6px; padding: 0 6px; }
+.muted { color: var(--muted); }
+
+/* callouts */
+.callout { border-radius: 6px; padding: 11px 14px 12px 20px; margin: 5px 0 7px; background: rgba(var(--c), 0.09); }
+.callout.tip { --c: var(--tip); }
+.callout.note { --c: var(--note); }
+.callout .ct { display: flex; align-items: center; gap: 7px; font-weight: 650; font-size: 15.5px; line-height: 22px; }
+.callout.tip .ct { color: var(--tip-title); }
+.callout.note .ct { color: var(--note-title); }
+.callout .ct svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.callout .cb2 { font-size: 15.5px; line-height: 24px; margin-top: 3px; color: #262626; white-space: normal; }
+.callout .cb2 code { font-size: 13.5px; background: rgba(255,255,255,0.75); }
+.nest { padding-left: 26px; }
+
+/* ink */
+#ink { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+#hl { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; mix-blend-mode: multiply; }
+#nib { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; border-radius: 50%; background: rgba(20,20,30,0.22); box-shadow: 0 0 0 1px rgba(255,255,255,0.6); opacity: 0; }
+
+/* sync status + notices */
+#syncpill { position: absolute; right: 16px; bottom: 14px; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 10px; font-size: 12.5px; color: var(--muted); background: rgba(246,246,247,0.92); border: 1px solid var(--border); border-radius: 8px; }
+#syncpill svg { width: 15px; height: 15px; }
+#notices { position: absolute; right: 18px; top: 120px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; z-index: 6; }
+.notice { display: flex; align-items: center; gap: 9px; background: rgba(32,32,36,0.92); color: #fff; font-size: 14.5px; font-weight: 500; padding: 10px 15px; border-radius: 10px; box-shadow: 0 10px 30px -8px rgba(0,0,0,0.35); opacity: 0; white-space: nowrap; }
+.notice svg { width: 16px; height: 16px; stroke: #fff; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.spin { animation: none; }
+
+/* Pencil Layer tool palette */
+#palette { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); height: 66px; display: flex; align-items: flex-end; gap: 6px; padding: 0 16px 0 14px; border-radius: 22px;
+  background: rgba(250,250,252,0.78); backdrop-filter: blur(24px) saturate(1.6); -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  box-shadow: 0 0 0 0.5px rgba(0,0,0,0.12), 0 14px 34px -10px rgba(0,0,0,0.28), 0 2px 6px rgba(0,0,0,0.06); z-index: 4; }
+.tool { width: 34px; height: 60px; position: relative; overflow: hidden; }
+.tool svg { position: absolute; left: 0; bottom: -14px; width: 34px; height: 68px; transition: none; }
+.sep { width: 1px; height: 34px; background: rgba(0,0,0,0.12); margin: 0 8px 16px; }
+.pbtn { height: 66px; display: grid; place-items: center; width: 30px; color: #3a3a3c; }
+.pbtn svg { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.swatches { display: flex; gap: 9px; align-items: center; height: 66px; padding: 0 2px; }
+.sw { width: 24px; height: 24px; border-radius: 50%; position: relative; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.14); }
+.sw.sel::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid #1d1d1f; }
+.tap { position: absolute; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(127,109,242,0.28); opacity: 0; }
+#home { position: absolute; left: 50%; bottom: 7px; width: 170px; height: 5px; margin-left: -85px; border-radius: 3px; background: #1a1a1a; opacity: 0.82; z-index: 7; }
+</style>
+</head>
+<body>
+<div id="backdrop"></div>
+<div id="stage">
+ <div id="device"><div id="bezel"><div id="camera-dot"></div></div>
+  <div id="screen">
+   <div id="status"><span>9:41</span><span class="date">Sat Nov 28</span>
+    <span class="right">
+     <svg width="18" height="13" viewBox="0 0 18 13"><path d="M9 12.2 6.5 9.6a3.6 3.6 0 0 1 5 0Z" fill="#111"/><path d="M3.9 7a7.3 7.3 0 0 1 10.2 0" stroke="#111" stroke-width="1.9" fill="none" stroke-linecap="round"/><path d="M1.3 4.3a11 11 0 0 1 15.4 0" stroke="#111" stroke-width="1.9" fill="none" stroke-linecap="round"/></svg>
+     <span>100%</span>
+     <svg width="27" height="13" viewBox="0 0 27 13"><rect x="0.6" y="0.6" width="23" height="11.8" rx="3.6" fill="none" stroke="#111" stroke-opacity="0.45" stroke-width="1.1"/><rect x="2.3" y="2.3" width="19.6" height="8.4" rx="2.2" fill="#111"/><path d="M25 4.4v4.2c.8-.3 1.4-1.2 1.4-2.1S25.8 4.7 25 4.4Z" fill="#111" fill-opacity="0.45"/></svg>
+    </span></div>
+   <div id="sidebar">
+    <div class="sb-top">
+     <div class="icon-btn">__I:panel-left__</div>
+     <div class="sb-tabs"><div class="icon-btn active">__I:folder-closed__</div><div class="icon-btn">__I:search__</div><div class="icon-btn">__I:bookmark__</div></div>
+    </div>
+    <div class="sb-nav"><div class="icon-btn">__I:square-pen__</div><div class="icon-btn">__I:folder-plus__</div><div class="icon-btn">__I:sort__</div><div class="icon-btn">__I:collapse__</div></div>
+    <div class="tree">__TREE__</div>
+    <div class="sb-bottom">ml-research<svg class="ic" style="width:15px;height:15px;color:var(--muted)" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>
+     <span class="sp"><span class="icon-btn">__I:help__</span><span class="icon-btn">__I:settings__</span></span></div>
+   </div>
+   <div id="main">
+    <div class="tabstrip"><div class="tab">qwen3-8b-sft-r4<svg class="ic x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></div>
+     <div class="plus"><svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg></div>
+     <div class="end"><svg class="ic" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></div></div>
+    <div class="viewhdr">
+     <div class="icon-btn">__I:chevron-left__</div><div class="icon-btn dim">__I:chevron-right__</div>
+     <div class="crumb"><span>specs / </span>qwen3-8b-sft-r4</div>
+     <div class="acts"><div class="icon-btn">__I:book-open__</div><div class="icon-btn">__I:more__</div></div>
+    </div>
+    <div id="scroller">
+     <div id="content">
+      <div class="inline-title">qwen3-8b-sft-r4</div>
+      __PROPS__
+      <div id="rows">__ROWS__</div>
+      <svg id="hl"></svg>
+      <svg id="ink"></svg>
+      <div id="nib"></div>
+      <div class="tap" id="tap"></div>
+     </div>
+    </div>
+    <div id="syncpill"><span id="sync-ic">__I:circle-check__</span><span id="sync-tx">Synced</span></div>
+    <div id="palette">
+     <div class="tool" id="tool-pen">__TOOL:pen__</div>
+     <div class="tool" id="tool-hl">__TOOL:highlighter__</div>
+     <div class="tool" id="tool-er">__TOOL:eraser__</div>
+     <div class="tool" id="tool-lasso">__TOOL:lasso__</div>
+     <div class="sep"></div>
+     <div class="pbtn">__P:undo__</div><div class="pbtn">__P:redo__</div>
+     <div class="sep"></div>
+     <div class="swatches" id="swatches">__SWATCHES__</div>
+    </div>
+   </div>
+   <div id="notices">
+    <div class="notice" id="n-sync"><span id="n-sync-ic">__N:refresh__</span><span>Ink synced · claude-code is reviewing</span></div>
+    <div class="notice" id="n-ok">__N:circle-check__<span>Approved · claude-code notified</span></div>
+   </div>
+   <div id="home"></div>
+  </div>
+ </div>
+</div>
+<script>__INKJS__</script>
+<script>
+const DATA = __DATA__;
+__TIMELINEJS__
+</script>
+</body>
+</html>

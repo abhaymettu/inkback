@@ -1,0 +1,179 @@
+"""inkback command line. Run `inkback --help` for the subcommands."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+from . import __version__, core, loop
+
+EPILOG = """hooks: `watch --on-ink CMD` runs CMD through the shell with the event JSON on stdin and INKBACK_* variables
+set (INKBACK_EVENT, INKBACK_NOTE, INKBACK_ROUND, INKBACK_PROMPT, INKBACK_ANCHORED, INKBACK_PNGS, INKBACK_OWNER);
+`--webhook URL` POSTs the same JSON. Both repeat, and $INKBACK_ON_INK / $INKBACK_WEBHOOK add one each."""
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="inkback", description="Apple Pencil review loop for Obsidian notes and the "
+                                 "Pencil Layer plugin.", epilog=EPILOG,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--vault", help="vault root (default $INKBACK_VAULT, else the current directory)")
+    ap.add_argument("--version", action="version", version=f"inkback {__version__}")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    q = sub.add_parser("queue", help="stamp review frontmatter on a note and list it on Review/Review-Queue.md")
+    q.add_argument("note")
+    q.add_argument("--title")
+    q.add_argument("--owner", help="free-form owner label passed to your hook (an agent, a session id, a person)")
+    r = sub.add_parser("resolve", help="print the note's Pencil Layer sidecar path (exit 3 when there is no ink yet)")
+    r.add_argument("note")
+    r.add_argument("--json", action="store_true")
+    rd = sub.add_parser("render", help="render note text + ink to line-numbered PNG pages and an anchored JSON index")
+    rd.add_argument("note")
+    rd.add_argument("--out")
+    rd.add_argument("--json", action="store_true")
+    pd = sub.add_parser("pending", help="list notes with new or changed ink (read-only)")
+    pd.add_argument("--mark-seen", nargs="+", metavar="NOTE")
+    pd.add_argument("--all", action="store_true", help="also list sidecars already seen")
+    pd.add_argument("--json", action="store_true")
+    w = sub.add_parser("watch", help="turn settled ink into a numbered round and hand it to your hooks")
+    w.add_argument("--on-ink", action="append", metavar="CMD", help="shell command run per event, JSON on stdin")
+    w.add_argument("--webhook", action="append", metavar="URL", help="URL that gets each event as a JSON POST")
+    w.add_argument("--once", action="store_true", help="one pass, for cron or a systemd/launchd timer")
+    w.add_argument("--interval", type=float, default=15.0, help="seconds between passes (default 15)")
+    w.add_argument("--debounce-s", type=float, default=loop.DEFAULT_DEBOUNCE_S,
+                   help="ink must be quiet this long before a round starts (default 15)")
+    w.add_argument("--dry-run", action="store_true", help="report what would route; render, send and write nothing")
+    w.add_argument("--json", action="store_true")
+    rp = sub.add_parser("reply", help="insert an agent callout under an inked line, every ink anchor kept")
+    rp.add_argument("note")
+    rp.add_argument("--after-line", type=int, help="1-based line the reply is about (as in the PNG gutter)")
+    rp.add_argument("--kind", default="answer", choices=list(loop.KINDS))
+    rp.add_argument("--body", default="")
+    rp.add_argument("--round", type=int, dest="rnd")
+    rp.add_argument("--author")
+    rp.add_argument("--summary", help="one line for the footer's round entry")
+    rp.add_argument("--no-footer", action="store_true")
+    rp.add_argument("--wait-s", type=float, default=loop.DEFAULT_WAIT_S, help="wait this long for fresh ink to settle")
+    rp.add_argument("--json", action="store_true")
+    apv = sub.add_parser("approve", help="mark the note approved; --archive-ink moves its ink out of the vault")
+    apv.add_argument("note")
+    apv.add_argument("--archive-ink", action="store_true")
+    apv.add_argument("--note", dest="msg")
+    apv.add_argument("--by", default="agent")
+    apv.add_argument("--json", action="store_true")
+    sub.add_parser("status", help="tracked notes, rounds and undelivered events").add_argument("--json", action="store_true")
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    a = build_parser().parse_args(argv)
+    vault = Path(a.vault).expanduser().resolve() if a.vault else core.vault_root()
+    try:
+        return _run(a, vault)
+    except core.ReviewError as e:
+        print(f"inkback: {e}", file=sys.stderr)
+        return 2
+
+
+def _out(a: argparse.Namespace, res: object) -> bool:
+    if getattr(a, "json", False):
+        print(json.dumps(res, indent=2, default=str))
+        return True
+    return False
+
+
+def _run(a: argparse.Namespace, vault: Path) -> int:
+    if a.cmd == "queue":
+        res = core.queue(a.note, a.title, vault, owner=a.owner)
+        print(f"{'queued' if res['added'] else 'already queued'}: {res['note']}"
+              f"{' (copied in)' if res['copied'] else ''} -> {res['queue']}")
+    elif a.cmd == "resolve":
+        res = core.resolve(a.note, vault)
+        if not _out(a, res):
+            print(res["sidecar_path"])
+            if not res["exists"]:
+                print("(no ink yet)", file=sys.stderr)
+        return 0 if res["exists"] else 3
+    elif a.cmd == "render":
+        res = core.render(a.note, Path(a.out).expanduser() if a.out else None, vault)
+        if not _out(a, res):
+            if not res["sidecar_exists"]:
+                print("note: no ink sidecar yet, rendered text only", file=sys.stderr)
+            if res["malformed"]:
+                print("warning: sidecar is malformed, rendered what could be read", file=sys.stderr)
+            for p in res["pngs"]:
+                print(p)
+            print(res["anchored"])
+    elif a.cmd == "pending":
+        if a.mark_seen:
+            for s in core.mark_seen(a.mark_seen, vault):
+                print(f"marked seen: {s}")
+            return 0
+        rows = core.scan(vault)
+        show = rows if a.all else [r for r in rows if r["status"] != "seen"]
+        if _out(a, show):
+            return 0
+        if not show:
+            print("no new or changed ink")
+        for r in show:
+            flags = ("" if r["note_exists"] else "  [note missing]") + ("  [malformed]" if r["malformed"] else "")
+            print(f"{r['status']:8} {r['mtime']}  {r['strokes']:4} strokes  {r['note']}{flags}")
+    elif a.cmd == "watch":
+        return _watch(a, vault)
+    elif a.cmd == "reply":
+        res = loop.reply(a.note, a.body, a.after_line, a.kind, a.rnd, a.author, a.summary, vault, wait_s=a.wait_s,
+                         footer=not a.no_footer)
+        if not _out(a, res):
+            at = res["inserted_at"]
+            print(f"replied on {res['note']} (r{res['round']})"
+                  + (f", callout at line {at}" if at else ", callout already there"))
+            print(loop.describe_check(res["check"]))
+        return 4 if res["check"]["displaced"] else 0
+    elif a.cmd == "approve":
+        res = loop.approve(a.note, a.archive_ink, a.msg, a.by, vault)
+        if not _out(a, res):
+            print(f"approved {res['note']} (r{res['round']})" + ("; queue entry ticked" if res["queue_ticked"] else "")
+                  + (f"; ink archived to {res['archived']}" if res["archived"] else ""))
+            print(loop.describe_check(res["check"]))
+    elif a.cmd == "status":
+        res = loop.status(vault)
+        if not _out(a, res):
+            print(f"watcher {'OFF' if res['off'] else 'on'}; last pass {res['last_pass'] or 'never'}; "
+                  f"{res['sidecars']} sidecars tracked; {res['outbox']} undelivered events")
+            for rel, n in sorted(res["notes"].items()):
+                print(f"  {n.get('status', '?'):9} r{n.get('round') or 0}  {rel}")
+            for qn in res["queued"]:
+                if qn not in res["notes"]:
+                    print(f"  {'queued':9} r0  {qn}")
+    return 0
+
+
+def _watch(a: argparse.Namespace, vault: Path) -> int:
+    targets = loop.hook_targets(a.on_ink, a.webhook)
+    if not a.json and not a.once:
+        print(f"inkback watch: {vault} every {a.interval:g}s, {len(targets)} hook(s)"
+              + ("" if targets else "; events are written to each round's event.json"))
+    while True:
+        res = loop.watch_once(vault, debounce_s=a.debounce_s, dry_run=a.dry_run, targets=targets)
+        busy = res["routed"] or res["approved"] or res["errors"] or res["retried"]
+        if _out(a, res):
+            pass
+        elif res["off"]:
+            print(f"inkback watch: OFF switch present ({loop.off_file()}), nothing done")
+        else:
+            for r in res["routed"]:
+                print(f"round r{r.get('round', '?')}: {r.get('note')}"
+                      + (" (dry run)" if r.get("dry_run") else f" -> {r.get('event_file')}")
+                      + ("" if r.get("delivered", True) else " (hook failed, will retry)"))
+            for r in res["approved"]:
+                print(f"approved by checkbox: {r.get('note')}")
+            for e in res["errors"]:
+                print(f"error: {e}", file=sys.stderr)
+            if a.once and not busy:
+                print(f"inkback watch: nothing to route ({len(res['waiting'])} waiting to settle)")
+        if a.once:
+            return 1 if res["errors"] else 0
+        sys.stdout.flush()
+        time.sleep(max(1.0, a.interval))

@@ -1,0 +1,313 @@
+{
+ "hashes": {
+  "": "ztntfp",
+  "   ": "ztntfp",
+  "# Run 04: eval gate": "1yj924",
+  "  - [ ] Dedup Synthetic-CoT-v1 vs MATH-500  ": "18ojrhl",
+  "Café naïve – émoji 🌙 test": "517vu9",
+  "\tTabbed line\t": "cso4gr",
+  "x": "1y7mkjr"
+ },
+ "doc": [
+  "# A",
+  "",
+  "alpha",
+  "beta",
+  "",
+  "alpha",
+  "gamma"
+ ],
+ "anchors": [
+  {
+   "line": 2,
+   "hash": "pye36z"
+  },
+  {
+   "line": 4,
+   "hash": "pye36z"
+  },
+  {
+   "line": 1,
+   "hash": "1lr98ui"
+  },
+  {
+   "line": 50,
+   "hash": "1d9lyyp"
+  },
+  {
+   "line": 3,
+   "hash": "ztntfp"
+  },
+  {
+   "line": 0,
+   "hash": "1cp3efb"
+  }
+ ],
+ "resolved": [
+  2,
+  5,
+  6,
+  6,
+  3,
+  3
+ ],
+ "disk": {
+  "version": 2,
+  "contentWidth": 700,
+  "strokes": [
+   {
+    "id": "s1",
+    "tool": "pen",
+    "color": "#FF0000",
+    "size": 2,
+    "style": "notes",
+    "anchor": {
+     "line": 2,
+     "hash": "abc"
+    },
+    "xy": [
+     12,
+     46,
+     88,
+     -79,
+     125,
+     34
+    ],
+    "p": [
+     30,
+     41,
+     19
+    ]
+   },
+   {
+    "id": "s2",
+    "tool": "highlighter",
+    "color": "#FFF01F",
+    "size": 12,
+    "anchor": {
+     "line": 3,
+     "hash": "def"
+    },
+    "xy": [
+     0,
+     80,
+     1203,
+     4
+    ],
+    "text": {
+     "ch": 2,
+     "endLine": 3,
+     "endCh": 20
+    }
+   },
+   {
+    "id": "s3",
+    "tool": "pen",
+    "color": "ink",
+    "size": 1.6,
+    "style": "ball",
+    "anchor": {
+     "line": 1,
+     "hash": "x"
+    },
+    "xy": [
+     50,
+     50,
+     350,
+     0,
+     0,
+     250,
+     -350,
+     0,
+     0,
+     -250
+    ],
+    "shape": "rectangle",
+    "char": {
+     "line": 1,
+     "ch": 4,
+     "dx": -3,
+     "dy": 2.1
+    }
+   },
+   {
+    "id": "s4",
+    "tool": "pen",
+    "color": "#03468F",
+    "size": 1.6,
+    "style": "dashed",
+    "anchor": {
+     "line": 6,
+     "hash": "y"
+    },
+    "xy": [
+     0,
+     0,
+     300,
+     400
+    ],
+    "space": "sp1"
+   }
+  ],
+  "spaces": [
+   {
+    "id": "sp1",
+    "after": {
+     "line": 5,
+     "hash": "pye36z"
+    },
+    "height": 120
+   },
+   {
+    "id": "sp2",
+    "after": "end",
+    "height": 30
+   }
+  ]
+ },
+ "reparsed": {
+  "version": 2,
+  "contentWidth": 700,
+  "strokes": [
+   {
+    "id": "s1",
+    "tool": "pen",
+    "color": "#FF0000",
+    "size": 2,
+    "anchor": {
+     "line": 2,
+     "hash": "abc"
+    },
+    "points": [
+     [
+      1.2,
+      4.6,
+      0.3
+     ],
+     [
+      10,
+      -3.3,
+      0.71
+     ],
+     [
+      22.5,
+      0.1,
+      0.9
+     ]
+    ],
+    "style": "notes"
+   },
+   {
+    "id": "s2",
+    "tool": "highlighter",
+    "color": "#FFF01F",
+    "size": 12,
+    "anchor": {
+     "line": 3,
+     "hash": "def"
+    },
+    "points": [
+     [
+      0,
+      8,
+      0.5
+     ],
+     [
+      120.3,
+      8.4,
+      0.5
+     ]
+    ],
+    "text": {
+     "ch": 2,
+     "endLine": 3,
+     "endCh": 20
+    }
+   },
+   {
+    "id": "s3",
+    "tool": "pen",
+    "color": "ink",
+    "size": 1.6,
+    "anchor": {
+     "line": 1,
+     "hash": "x"
+    },
+    "points": [
+     [
+      5,
+      5,
+      0.5
+     ],
+     [
+      40,
+      5,
+      0.5
+     ],
+     [
+      40,
+      30,
+      0.5
+     ],
+     [
+      5,
+      30,
+      0.5
+     ],
+     [
+      5,
+      5,
+      0.5
+     ]
+    ],
+    "style": "ball",
+    "shape": "rectangle",
+    "char": {
+     "line": 1,
+     "ch": 4,
+     "dx": -3,
+     "dy": 2.1
+    }
+   },
+   {
+    "id": "s4",
+    "tool": "pen",
+    "color": "#03468F",
+    "size": 1.6,
+    "anchor": {
+     "line": 6,
+     "hash": "y"
+    },
+    "points": [
+     [
+      0,
+      0,
+      0.5
+     ],
+     [
+      30,
+      40,
+      0.5
+     ]
+    ],
+    "style": "dashed",
+    "space": "sp1"
+   }
+  ],
+  "spaces": [
+   {
+    "id": "sp1",
+    "after": {
+     "line": 5,
+     "hash": "pye36z"
+    },
+    "height": 120
+   },
+   {
+    "id": "sp2",
+    "after": "end",
+    "height": 48
+   }
+  ]
+ }
+}

@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "inkback"
+version = "0.1.0"
+description = "Ink a Markdown plan with Apple Pencil in Obsidian; your coding agent answers under each stroke."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = []
+keywords = ["obsidian", "apple-pencil", "ipad", "agents", "claude-code", "codex", "review"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX :: Linux",
+  "Topic :: Text Processing :: Markup :: Markdown",
+]
+
+[project.optional-dependencies]
+demo = ["playwright>=1.45", "imageio-ffmpeg>=0.5", "Hershey-Fonts>=2.1"]
+
+[project.urls]
+Homepage = "https://github.com/abhaymettu/inkback"
+Repository = "https://github.com/abhaymettu/inkback"
+Issues = "https://github.com/abhaymettu/inkback/issues"
+
+[project.scripts]
+inkback = "inkback.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 130
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+ignore = ["E731", "E501", "B905"]
