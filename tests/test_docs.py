@@ -49,5 +49,18 @@ class ConfigurationDocTest(unittest.TestCase):
             self.assertTrue(f"`${name}`" in self.doc, name)
 
 
+class McpDocTest(unittest.TestCase):
+    def test_every_tool_and_argument_is_documented(self) -> None:
+        from inkback import mcp
+
+        doc = (ROOT / "docs" / "MCP.md").read_text(encoding="utf-8")
+        for tool in mcp.TOOLS:
+            self.assertTrue(f"`{tool['name']}`" in doc, tool["name"])
+            for arg in tool["inputSchema"].get("properties", {}):
+                self.assertTrue(f"`{arg}`" in doc, f"{tool['name']}.{arg}")
+        for version in mcp.PROTOCOL_VERSIONS:
+            self.assertTrue(f"`{version}`" in doc, version)
+
+
 if __name__ == "__main__":
     unittest.main()
