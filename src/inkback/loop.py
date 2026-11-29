@@ -263,6 +263,12 @@ def fm_set(lines: list[str], updates: dict[str, Any]) -> list[str]:
     return out[:end] + missing + out[end:]
 
 
+def _items(data: Any, key: str) -> list:
+    """data[key] when it is a list, else []: a corrupt ink file never raises while being read."""
+    v = data.get(key) if isinstance(data, dict) else None
+    return v if isinstance(v, list) else []
+
+
 REVIEW_KEYS = ("review_status", "review_round", "review_owner")
 _LITERAL = "inkback-literal-"  # hides a note's own review_* key while a mapping is active, restored on write
 
@@ -406,7 +412,7 @@ def _rel_fields(s: dict) -> list[tuple[dict, str]]:
 def _word_lines(lines: list[str], data: dict) -> list[int]:
     """Effective line of every char/text reference: resolved anchor + (saved line - saved anchor line)."""
     out = []
-    for s in data.get("strokes") or []:
+    for s in _items(data, "strokes"):
         if not (isinstance(s, dict) and isinstance(s.get("anchor"), dict)):
             continue
         a = s["anchor"]
@@ -419,10 +425,10 @@ def _word_lines(lines: list[str], data: dict) -> list[int]:
 
 def _anchor_targets(data: dict) -> list[tuple[str, dict]]:
     out: list[tuple[str, dict]] = []
-    for s in data.get("strokes") or []:
+    for s in _items(data, "strokes"):
         if isinstance(s, dict) and isinstance(s.get("anchor"), dict):
             out.append((f"stroke {s.get('id')}", s["anchor"]))
-    for sp in data.get("spaces") or []:
+    for sp in _items(data, "spaces"):
         if isinstance(sp, dict) and isinstance(sp.get("after"), dict):
             out.append((f"space {sp.get('id')}", sp["after"]))
     return out
@@ -439,7 +445,7 @@ def reanchor(old_lines: list[str], new_lines: list[str], data: dict) -> tuple[di
     new = json.loads(json.dumps(data))
     mp = line_map(old_lines, new_lines)
     expected = []
-    owners = {id(st["anchor"]): st for st in new.get("strokes") or [] if isinstance(st, dict) and isinstance(st.get("anchor"), dict)}
+    owners = {id(st["anchor"]): st for st in _items(new, "strokes") if isinstance(st, dict) and isinstance(st.get("anchor"), dict)}
     for (_, a), (r, status) in zip(_anchor_targets(new), _resolve_all(old_lines, data)):
         m = mp[r] if 0 <= r < len(mp) else r
         expected.append(m)
@@ -978,7 +984,7 @@ def ink_fingerprint(text: str) -> str | None:
     if not isinstance(d, dict):
         return None
     strokes = []
-    for s in d.get("strokes") or []:
+    for s in _items(d, "strokes"):
         if isinstance(s, dict):
             s = dict(s)
             for key, drop in (("anchor", "line"), ("char", "line"), ("text", "endLine")):
@@ -986,7 +992,7 @@ def ink_fingerprint(text: str) -> str | None:
                     s[key] = {k: v for k, v in s[key].items() if k != drop}
             strokes.append(s)
     spaces = []
-    for sp in d.get("spaces") or []:
+    for sp in _items(d, "spaces"):
         if isinstance(sp, dict):
             sp = dict(sp)
             if isinstance(sp.get("after"), dict):
@@ -1002,7 +1008,7 @@ def ink_fingerprint(text: str) -> str | None:
 def stroke_ids(text: str) -> list[str]:
     try:
         d = json.loads(text)
-        return [str(s.get("id")) for s in d.get("strokes") or [] if isinstance(s, dict)]
+        return [str(s.get("id")) for s in _items(d, "strokes") if isinstance(s, dict)]
     except (ValueError, AttributeError):
         return []
 
@@ -1222,7 +1228,7 @@ def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debou
                 continue
             try:
                 rec = route(vault, rel, text, st, now, sender, renderer, targets, ctx)
-            except (pr.ReviewError, OSError, ValueError) as err:
+            except Exception as err:  # one bad note never stops the watcher; the error is logged and reported
                 summary["errors"].append(f"{rel}: {type(err).__name__}: {err}")
                 log_event({"event": "route-error", "note": rel, "error": str(err)})
                 continue

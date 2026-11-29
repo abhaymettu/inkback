@@ -604,6 +604,20 @@ class LoopCase(VaultCase):
 
 
 class TestWatchDebounce(LoopCase):
+    def test_corrupt_strokes_never_stop_the_watcher(self) -> None:
+        bad = '{"version": 2, "strokes": 5, "spaces": "x"}'
+        self.assertEqual(rl.stroke_ids(bad), [])
+        rl.ink_fingerprint(bad)
+        rl.reanchor(["a"], ["b", "a"], json.loads(bad))
+        note = self.v.fixture()
+        self.v.write("specs/broken.md", "# Broken\n")
+        self.v.write(f"{pr.DEFAULT_INK_FOLDER}/specs/broken.md.json", bad)
+        self.set_mtime(self.ink_path(note), at(-60))
+        sent = Sent(True)
+        self.watch(0, sent)
+        self.watch(20, sent)
+        self.assertTrue(sent.calls, "the good note still routes next to a corrupt one")
+
     def test_fresh_skipped_settled_routes_once_unchanged_never_again(self) -> None:
         note = self.v.fixture()
         ink = self.ink_path(note)
