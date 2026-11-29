@@ -28,16 +28,17 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import subprocess
 import time
-import urllib.error
-import urllib.request
 from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any
 
+from . import config as _config
 from . import core as pr
+from .adapters import hooks as _hooks
+from .adapters.base import EditorAdapter
+from .adapters.registry import get_editor
 
 DEFAULT_DEBOUNCE_S = 15.0
 DEFAULT_WAIT_S = 60.0
@@ -45,6 +46,12 @@ MAX_ATTEMPTS = 40  # an undelivered event is retried each pass (~10 min at 15 s)
 FOOTER_HEADING = "## Review status"
 APPROVE_TEXT = "Approve and go forward"
 CHECKBOX_RE = re.compile(r"^(\s*[-*+]\s+)\[( |x|X)\](\s+Approve\b.*)$")  # any "Approve ..." task in the footer
+
+
+def checkbox_re(approve_text: str = APPROVE_TEXT) -> re.Pattern[str]:
+    """Any "Approve ..." task, plus tasks starting with a configured approve text that does not say Approve."""
+    first = re.escape(approve_text.split()[0]) if approve_text.strip() else "Approve"
+    return re.compile(rf"^(\s*[-*+]\s+)\[( |x|X)\](\s+(?:Approve|{first})\b.*)$")
 STATUSES = ("waiting_for_ink", "routed", "answered", "approved")
 KINDS = {
     "answer": ("note", "Agent reply"),
@@ -54,6 +61,22 @@ KINDS = {
 }
 HOME = Path.home()
 SNAPSHOT = "note-snapshot.md"  # the note as rendered for a round; reply maps PNG line numbers through it
+
+
+class Context:
+    """What every engine call needs: the vault, the layered config and the editor adapter."""
+
+    def __init__(self, vault: Path | None = None, config: _config.Config | None = None,
+                 editor: EditorAdapter | None = None) -> None:
+        cfg = config or _config.load(vault=vault)
+        self.vault = Path(vault or cfg.vault or pr.vault_root())
+        self.config = cfg
+        self.editor = editor or get_editor(self.vault, cfg.editor, cfg.editor_options)
+
+
+def context(vault: Path | None = None, config: _config.Config | None = None,
+            editor: EditorAdapter | None = None) -> Context:
+    return Context(vault, config, editor)
 
 
 def now_local() -> _dt.datetime:
@@ -227,19 +250,21 @@ def footer_range(lines: list[str]) -> tuple[int, int] | None:
     return idx, j
 
 
-def checkbox_state(lines: list[str]) -> bool | None:
+def checkbox_state(lines: list[str], approve_text: str = APPROVE_TEXT) -> bool | None:
     """True when the footer's approve box is ticked, False when unticked, None when there is no box."""
     fr = footer_range(lines)
     if not fr:
         return None
+    rx = checkbox_re(approve_text)
     for t in lines[fr[0] + 1: fr[1]]:
-        m = CHECKBOX_RE.match(t)
+        m = rx.match(t)
         if m:
             return m.group(2) in "xX"
     return None
 
 
-def ensure_footer(lines: list[str], entry: str | None, tick: bool = False, round_prefix: str | None = None) -> list[str]:
+def ensure_footer(lines: list[str], entry: str | None, tick: bool = False, round_prefix: str | None = None,
+                  approve_text: str = APPROVE_TEXT) -> list[str]:
     """Add `entry` (one list line) to the footer above the approve box, creating the section at the end if missing.
     When round_prefix is given and a line already starts with it, that line is kept and no entry is added."""
     out = list(lines)
@@ -250,18 +275,19 @@ def ensure_footer(lines: list[str], entry: str | None, tick: bool = False, round
         out += ["", FOOTER_HEADING]
         if entry:
             out.append(entry)
-        out.append(f"- [{'x' if tick else ' '}] {APPROVE_TEXT}")
+        out.append(f"- [{'x' if tick else ' '}] {approve_text}")
         return out
     h, end = fr
-    box = next((i for i in range(h + 1, end) if CHECKBOX_RE.match(out[i])), None)
+    rx = checkbox_re(approve_text)
+    box = next((i for i in range(h + 1, end) if rx.match(out[i])), None)
     if box is None:
         last = end
         while last > h + 1 and pr.js_trim(out[last - 1]) == "":
             last -= 1
-        out.insert(last, f"- [{'x' if tick else ' '}] {APPROVE_TEXT}")
+        out.insert(last, f"- [{'x' if tick else ' '}] {approve_text}")
         box = last
     elif tick:
-        m = CHECKBOX_RE.match(out[box])
+        m = rx.match(out[box])
         assert m
         out[box] = f"{m.group(1)}[x]{m.group(3)}"
     if entry and not (round_prefix and any(out[i].startswith(round_prefix) for i in range(h + 1, box))):
@@ -405,17 +431,17 @@ def sidecar_quiet(path: Path, debounce_s: float, wait_s: float) -> bool:
 
 
 def edit_note(vault: Path, rel: str, fn: Callable[[list[str]], list[str]], debounce_s: float = DEFAULT_DEBOUNCE_S,
-              wait_s: float = DEFAULT_WAIT_S) -> dict:
+              wait_s: float = DEFAULT_WAIT_S, editor: EditorAdapter | None = None) -> dict:
     """Apply fn to the note's lines, write atomically, keep the ink anchored. Returns the anchor self-check."""
-    path = vault / rel
-    old_text = path.read_text(encoding="utf-8")
+    ed = editor or get_editor(vault)
+    old_text = ed.read_document(rel)
     lines, nl, trailing = split_note(old_text)
     new_lines = fn(list(lines))
     new_text = join_note(new_lines, nl, trailing)
     report: dict[str, Any] = {"note": rel, "changed": new_text != old_text, "sidecar": None, "anchors": 0,
                               "before": {}, "after": {}, "displaced": 0, "sidecar_rewritten": False}
-    side_path = vault / pr.sidecar_rel(rel, pr.ink_folder(vault))
-    side_text = side_path.read_text(encoding="utf-8") if side_path.is_file() else None
+    side_path = ed.resolve_sidecar(rel)
+    side_text = ed.read_ink(rel)
     data = None
     if side_text is not None:
         try:
@@ -424,6 +450,7 @@ def edit_note(vault: Path, rel: str, fn: Callable[[list[str]], list[str]], debou
             data = None
         if not isinstance(data, dict):
             data = None
+            report["sidecar_skipped"] = "ink file is not valid JSON; left untouched"
     if new_text == old_text:
         if data is not None:
             res = _resolve_all(pr.split_lines(old_text), data)
@@ -433,17 +460,18 @@ def edit_note(vault: Path, rel: str, fn: Callable[[list[str]], list[str]], debou
     new_data, expected = (None, [])
     want_words: list[int] = []
     if data is not None:
-        new_data, expected = reanchor(old_cm, new_cm, data)
+        new_data, expected = ed.reanchor_ink(old_cm, new_cm, data)
         mp = line_map(old_cm, new_cm)
         want_words = [mp[w] if 0 <= w < len(mp) else w for w in _word_lines(old_cm, data)]
         report["before"] = _counts(_resolve_all(old_cm, data))
-    atomic_write(path, new_text)
+    ed.write_document(rel, new_text)
     final = data
     if data is not None and new_data is not None and new_data != data:
-        if sidecar_quiet(side_path, debounce_s, wait_s) and side_path.read_text(encoding="utf-8") == side_text:
-            atomic_write(side_path, json.dumps(new_data, ensure_ascii=False, separators=(",", ":")))
+        if sidecar_quiet(side_path, debounce_s, wait_s) and ed.read_ink(rel) == side_text:
+            ed.write_ink(rel, json.dumps(new_data, ensure_ascii=False, separators=(",", ":")))
             report["sidecar_rewritten"] = True
-            report["sidecar_sha256"] = record_own_write(side_path)
+            if side_path.is_file():
+                report["sidecar_sha256"] = record_own_write(side_path)
             final = new_data
         else:
             report["sidecar_skipped"] = "ink changed during the edit; anchors left to the plugin's hash search"
@@ -525,13 +553,30 @@ def insertion_point(lines: list[str], idx: int) -> tuple[int, str, bool, bool]:
     return e + 1, "", True, True
 
 
-def callout_lines(kind: str, rnd: int, body: str, author: str | None) -> list[str]:
+GITHUB_ALERTS = {"answer": "NOTE", "proposal": "TIP", "note": "NOTE", "question": "IMPORTANT"}
+
+
+def callout_lines(kind: str, rnd: int, body: str, author: str | None, style: str = "obsidian",
+                  template: str | None = None) -> list[str]:
+    """The reply block. Styles: `obsidian` callouts, `github` alerts, a plain `blockquote`, or a `template` file
+    with {type} {label} {kind} {round} {author} {by} {body} {quoted_body} placeholders."""
     ctype, label = KINDS[kind]
-    head = f"> [!{ctype}] {label} (r{rnd})" + (f" from {author}" if author else "")
-    out = [head]
-    for b in body.strip("\n").splitlines() or [""]:
-        out.append(f"> {b}".rstrip())
-    return out
+    by = f" from {author}" if author else ""
+    body_lines = body.strip("\n").splitlines() or [""]
+    quoted = [f"> {b}".rstrip() for b in body_lines]
+    if style == "github":
+        return [f"> [!{GITHUB_ALERTS[kind]}]", f"> **{label} (r{rnd})**{by}", *quoted]
+    if style == "blockquote":
+        return [f"> **{label} (r{rnd})**{by}", *quoted]
+    if style == "template" and template:
+        text = Path(template).expanduser().read_text(encoding="utf-8") if "\n" not in template else template
+        try:
+            out = text.strip("\n").format(type=ctype, label=label, kind=kind, round=rnd, author=author or "", by=by,
+                                          body="\n".join(body_lines), quoted_body="\n".join(quoted))
+        except (KeyError, IndexError, ValueError) as e:
+            raise pr.ReviewError(f"callout template {template}: bad placeholder ({e})") from e
+        return [t.rstrip() for t in out.splitlines()]
+    return [f"> [!{ctype}] {label} (r{rnd}){by}", *quoted]
 
 
 def _note_rel(note: str | Path, vault: Path) -> str:
@@ -550,9 +595,12 @@ def current_round(lines: list[str]) -> int:
 
 def reply(note: str | Path, body: str, after_line: int | None = None, kind: str = "answer", rnd: int | None = None,
           author: str | None = None, summary: str | None = None, vault: Path | None = None,
-          now: _dt.datetime | None = None, debounce_s: float = DEFAULT_DEBOUNCE_S, wait_s: float = DEFAULT_WAIT_S,
-          footer: bool = True) -> dict:
-    vault = vault or pr.vault_root()
+          now: _dt.datetime | None = None, debounce_s: float = DEFAULT_DEBOUNCE_S, wait_s: float | None = None,
+          footer: bool = True, ctx: Context | None = None) -> dict:
+    ctx = ctx or Context(vault)
+    vault = ctx.vault
+    cfg = ctx.config
+    wait_s = cfg.wait_s if wait_s is None else wait_s
     if kind not in KINDS:
         raise pr.ReviewError(f"--kind must be one of {', '.join(KINDS)}")
     if after_line is None and not summary:
@@ -578,23 +626,18 @@ def reply(note: str | Path, body: str, after_line: int | None = None, kind: str 
             if base is not out:  # line numbers from the round's PNG: follow that line into the note as it is now
                 target = line_map(base, out)[target] if base else target
                 info["mapped_from"] = after_line
-            block = callout_lines(kind, r, body, author)
-            at, prefix, lead, trail = insertion_point(out, target)
-            ins = ([""] if lead else []) + [prefix + b for b in block] + ([""] if trail else [])
-            if not _contains(out, [prefix + b for b in block]):
-                out = out[:at] + ins + out[at:]
-                info["inserted_at"] = at + (1 if lead else 0) + 1  # 1-based first callout line
-            else:
-                info["inserted_at"] = None
+            block = callout_lines(kind, r, body, author, cfg.callout, cfg.callout_template)
+            out, info["inserted_at"] = ctx.editor.insert_reply(out, target, block)
         status = fm_get(out).get("review_status")
         if footer:
             entry = f"- Round {r}: answered ({stamp(now)})" + (f": {summary.strip()}" if summary else "")
-            out = ensure_footer(out, entry, round_prefix=None if summary else f"- Round {r}: answered")
+            out = ensure_footer(out, entry, round_prefix=None if summary else f"- Round {r}: answered",
+                                approve_text=cfg.approve_text)
         if status != "approved":
             out = fm_set(out, {"review_status": "answered", "review_round": max(r, current_round(out))})
         return out
 
-    rep = edit_note(vault, rel, fn, debounce_s, wait_s)
+    rep = edit_note(vault, rel, fn, debounce_s, wait_s, ctx.editor)
     with state_lock():
         st = load_state()
         n = st["notes"].setdefault(rel, {})
@@ -605,9 +648,12 @@ def reply(note: str | Path, body: str, after_line: int | None = None, kind: str 
             "mapped_from": info.get("mapped_from"), "check": rep}
 
 
-def _contains(lines: list[str], block: list[str]) -> bool:
+def contains_block(lines: list[str], block: list[str]) -> bool:
     k = len(block)
     return any(lines[i:i + k] == block for i in range(len(lines) - k + 1))
+
+
+_contains = contains_block
 
 
 # ---------------------------------------------------------------------------------------------
@@ -617,45 +663,41 @@ def _contains(lines: list[str], block: list[str]) -> bool:
 
 def approve(note: str | Path, archive_ink: bool = False, msg: str | None = None, by: str = "agent",
             vault: Path | None = None, now: _dt.datetime | None = None, debounce_s: float = DEFAULT_DEBOUNCE_S,
-            wait_s: float = DEFAULT_WAIT_S, st: dict | None = None) -> dict:
-    vault = vault or pr.vault_root()
+            wait_s: float | None = None, st: dict | None = None, ctx: Context | None = None) -> dict:
+    ctx = ctx or Context(vault)
+    vault = ctx.vault
+    wait_s = ctx.config.wait_s if wait_s is None else wait_s
     rel = _note_rel(note, vault)
     info: dict[str, Any] = {}
 
     def fn(lines: list[str]) -> list[str]:
         info["round"] = current_round(lines)
         entry = f"- Approved ({stamp(now)}, {by})" + (f": {msg.strip()}" if msg else "")
-        out = ensure_footer(lines, entry, tick=True)
-        return fm_set(out, {"review_status": "approved"})
+        return ctx.editor.approve_document(lines, entry, ctx.config.approve_text)
 
-    rep = edit_note(vault, rel, fn, debounce_s, wait_s)
+    rep = edit_note(vault, rel, fn, debounce_s, wait_s, ctx.editor)
     queue_ticked = tick_queue_entry(vault, rel, now)
     if st is None:
         with state_lock():
             st = load_state()
-            archived = _approve_state(vault, rel, info["round"], archive_ink, by, now, st)
+            archived = _approve_state(ctx, rel, info["round"], archive_ink, by, now, st)
             save_state(st)
     else:
-        archived = _approve_state(vault, rel, info["round"], archive_ink, by, now, st)
+        archived = _approve_state(ctx, rel, info["round"], archive_ink, by, now, st)
     log_event({"event": "approve", "note": rel, "by": by, "archived": archived, "check": rep})
     return {"note": rel, "round": info["round"], "archived": archived, "queue_ticked": queue_ticked, "check": rep}
 
 
-def _approve_state(vault: Path, rel: str, rnd: int, archive_ink: bool, by: str, now: _dt.datetime | None,
+def _approve_state(ctx: Context, rel: str, rnd: int, archive_ink: bool, by: str, now: _dt.datetime | None,
                    st: dict) -> str | None:
     archived = None
-    side = vault / pr.sidecar_rel(rel, pr.ink_folder(vault))
-    if archive_ink and side.is_file():
-        dest_dir = pr.state_dir() / "archive" / note_key(rel)
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        dest = dest_dir / f"r{rnd}.json"
-        k = 1
-        while dest.exists():
-            k += 1
-            dest = dest_dir / f"r{rnd}-{k}.json"
-        shutil.move(str(side), str(dest))
-        archived = str(dest)
-        st["sidecars"].pop(pr.sidecar_rel(rel, pr.ink_folder(vault)), None)
+    side = ctx.editor.resolve_sidecar(rel)
+    if archive_ink:
+        base = ctx.config.archive_dir.expanduser() if ctx.config.archive_dir else pr.state_dir() / "archive"
+        dest = ctx.editor.archive_ink(rel, base / note_key(rel), f"r{rnd}")
+        if dest is not None:
+            archived = str(dest)
+            st["sidecars"].pop(pr._rel_to(side, ctx.vault), None)
     n = st["notes"].setdefault(rel, {})
     n.update(status="approved", approved_at=(now or now_local()).isoformat(timespec="seconds"), approved_by=by)
     if archived:
@@ -701,16 +743,22 @@ def queued_notes(vault: Path) -> list[str]:
 
 
 Sender = Callable[[str, dict], bool]
-HOOK_TIMEOUT_S = 120
+HOOK_TIMEOUT_S = _hooks.HOOK_TIMEOUT_S
 
 
-def hook_targets(on_ink: list[str] | None = None, webhooks: list[str] | None = None) -> list[str]:
-    """Shell commands and http(s) URLs that receive each event; $INKBACK_ON_INK and $INKBACK_WEBHOOK add one each."""
+def hook_targets(on_ink: list[str] | None = None, webhooks: list[str] | None = None,
+                 config: _config.Config | None = None) -> list[str]:
+    """Shell commands and http(s) URLs that receive each event; $INKBACK_ON_INK and $INKBACK_WEBHOOK add one each,
+    and every [[hooks]] entry in the config adds its target."""
     out = list(on_ink or []) + list(webhooks or [])
     for env in ("INKBACK_ON_INK", "INKBACK_WEBHOOK"):
         v = os.environ.get(env, "").strip()
         if v and v not in out:
             out.append(v)
+    if config is not None:
+        for h in _hooks.HookSet.from_specs(config.hooks).targets:
+            if h not in out:
+                out.append(h)
     return out
 
 
@@ -718,40 +766,41 @@ def _is_url(target: str) -> bool:
     return target.startswith(("http://", "https://"))
 
 
-def hook_env(event: dict) -> dict[str, str]:
-    env = dict(os.environ)
-    env.update({
-        "INKBACK_EVENT": str(event.get("event", "")),
-        "INKBACK_NOTE": str(event.get("note_path", "")),
-        "INKBACK_ROUND": str(event.get("round", "")),
-        "INKBACK_PROMPT": str(event.get("prompt", "")),
-        "INKBACK_ANCHORED": str(event.get("anchored") or ""),
-        "INKBACK_PNGS": " ".join(event.get("pngs") or []),
-        "INKBACK_OWNER": str(event.get("owner") or ""),
-    })
-    return env
+hook_env = _hooks.hook_env
 
 
 def default_sender(target: str, event: dict) -> bool:
-    """Deliver one event: POST it as JSON to a URL, or run a shell command with the JSON on stdin (exit 0 = done)."""
-    body = json.dumps(event, ensure_ascii=False)
-    try:
-        if _is_url(target):
-            req = urllib.request.Request(target, data=body.encode("utf-8"), method="POST",
-                                         headers={"Content-Type": "application/json", "User-Agent": "inkback"})
-            with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310 (the user's own configured URL)
-                ok = 200 <= r.status < 300
-            if not ok:
-                log_event({"event": "send-failed", "target": target, "status": r.status})
-            return ok
-        r2 = subprocess.run(target, shell=True, input=body, capture_output=True, text=True, env=hook_env(event),
-                            timeout=HOOK_TIMEOUT_S, check=False)
-    except (OSError, subprocess.SubprocessError, urllib.error.URLError, ValueError) as e:
-        log_event({"event": "send-failed", "target": target, "error": f"{type(e).__name__}: {e}"})
-        return False
-    if r2.returncode != 0:
-        log_event({"event": "send-failed", "target": target, "rc": r2.returncode, "stderr": r2.stderr[-300:]})
-    return r2.returncode == 0
+    """Deliver one event: POST it as JSON to a URL, or run a shell command with the JSON on stdin (exit 0 = done).
+    `file:<dir>`, `python:<mod:fn>` and `plugin:<name>` targets go to the matching adapter in adapters/hooks.py."""
+    ok = _hooks.default_sender(target, event)
+    if not ok:
+        log_event({"event": "send-failed", "target": target, "error": _hooks.last_error.get(target, "")})
+    return ok
+
+
+def build_sender(config: _config.Config) -> Sender:
+    """A sender that knows the configured hooks (webhook secrets, headers, timeouts) and logs failures."""
+    hs = _hooks.HookSet.from_specs(config.hooks)
+
+    def send(target: str, event: dict) -> bool:
+        ok = hs(target, event)
+        if not ok:
+            log_event({"event": "send-failed", "target": target, "error": _hooks.last_error.get(target, "")})
+        return ok
+
+    return send
+
+
+def targets_for(rel: str, event_name: str, targets: list[str], config: _config.Config) -> list[str]:
+    """The targets one note's event goes to: a matching [[routes]] entry with `hooks` narrows them by hook name,
+    and a configured hook only gets the events it lists."""
+    hs = _hooks.HookSet.from_specs(config.hooks)
+    route = config.route_for(rel)
+    out = list(targets)
+    if route is not None and route.hooks is not None:
+        allowed = {hs.names.get(n, n) for n in route.hooks}
+        out = [t for t in out if t in allowed]
+    return [t for t in out if t not in hs.hooks or hs.wants(t, event_name)]
 
 
 def deliver(event: dict, targets: list[str], sender: Sender, st: dict) -> list[str]:
@@ -831,40 +880,67 @@ def _lines_summary(anchored_path: str | None) -> tuple[list[int], list[str]]:
 
 
 def agent_prompt(vault: Path, rel: str, rnd: int, res: dict | None, err: str | None, total: int, new: int,
-                 removed: int) -> str:
-    """Plain-text instructions any coding agent can follow as-is (also sent as the event's `prompt`)."""
+                 removed: int, config: _config.Config | None = None, editor: EditorAdapter | None = None) -> str:
+    """Plain-text instructions any coding agent can follow as-is (also sent as the event's `prompt`).
+    A [prompt] template in the config can rewrap it with $default, $note, $note_path, $round, $images, $pngs,
+    $svgs, $anchored, $lines, $reply_cmd and $approve_cmd."""
     note_abs = str(vault / rel)
     lines, _ = _lines_summary(res.get("anchored") if res else None)
     where = f" on lines {', '.join(map(str, lines))}" if lines else ""
     delta = f"{new} new" + (f", {removed} erased" if removed else "") + f" since r{rnd - 1}" if rnd > 1 else "first round"
     v = f'--vault "{vault}" '
+    images = list((res or {}).get("pngs") or []) or list((res or {}).get("svgs") or [])
     out = [f"New Apple Pencil ink on {rel} (round r{rnd}): {total} strokes ({delta}){where}."]
-    if res and res.get("pngs"):
-        out.append("Page PNGs (ink composited on the note, 1-based line numbers in the gutter): " + " ".join(res["pngs"]))
+    if res and images:
+        kind = "PNGs" if res.get("pngs") else "SVGs"
+        out.append(f"Page {kind} (ink composited on the note, 1-based line numbers in the gutter): " + " ".join(images))
+        if res.get("crops"):
+            out.append("Close-ups of each cluster of ink: " + " ".join(res["crops"]))
         out.append(f"Strokes by line, with the words under them: {res['anchored']}")
     else:
-        out.append(f"Render failed ({err}); read the sidecar directly: {vault / pr.sidecar_rel(rel, pr.ink_folder(vault))}")
+        side = (editor or get_editor(vault)).resolve_sidecar(rel)
+        out.append(f"Render failed ({err}); read the sidecar directly: {side}")
     out.append("Transcribe handwriting verbatim first and keep your reading of it separate. Ask before acting on an "
                "ambiguous arrow.")
     out.append("Answer in place, one callout under each inked line you answer. Use the PNG line numbers for every reply "
                "this round; they are mapped past earlier callouts:")
-    out.append(f'  inkback {v}reply "{note_abs}" --after-line <N> --round {rnd} '
-               '--kind answer|proposal|question|note --body "<text>"')
-    out.append(f'When the reviewer writes "go" or ticks Approve, or you are done: inkback {v}approve "{note_abs}" [--archive-ink]')
-    return "\n".join(out)
+    reply_cmd = (f'inkback {v}reply "{note_abs}" --after-line <N> --round {rnd} '
+                 '--kind answer|proposal|question|note --body "<text>"')
+    approve_cmd = f'inkback {v}approve "{note_abs}" [--archive-ink]'
+    out.append(f"  {reply_cmd}")
+    out.append(f'When the reviewer writes "go" or ticks Approve, or you are done: {approve_cmd}')
+    default = "\n".join(out)
+    if config is None or not config.prompt_template:
+        return default
+    try:
+        tpl = Path(config.prompt_template).expanduser().read_text(encoding="utf-8")
+    except OSError as e:
+        raise pr.ReviewError(f"prompt template {config.prompt_template}: {e.strerror}") from e
+    import string
+
+    return string.Template(tpl).safe_substitute(
+        default=default, note=rel, note_path=note_abs, round=rnd, images=" ".join(images),
+        pngs=" ".join((res or {}).get("pngs") or []), svgs=" ".join((res or {}).get("svgs") or []),
+        anchored=(res or {}).get("anchored") or "", lines=", ".join(map(str, lines)), reply_cmd=reply_cmd,
+        approve_cmd=approve_cmd, strokes=total, new_strokes=new, erased_strokes=removed,
+    ).strip("\n")
 
 
 def route(vault: Path, rel: str, side_text: str, st: dict, now: _dt.datetime, sender: Sender, renderer: Renderer,
-          targets: list[str]) -> dict:
-    lines, _, _ = split_note((vault / rel).read_text(encoding="utf-8"))
+          targets: list[str], ctx: Context | None = None) -> dict:
+    ctx = ctx or Context(vault)
+    lines, _, _ = split_note(ctx.editor.read_document(rel))
     fm = fm_get(lines)
+    rt = ctx.config.route_for(rel)
+    owner = fm.get("review_owner") or (rt.owner if rt else None) or None
     n = st["notes"].setdefault(rel, {})
     rnd = max(current_round(lines), int(n.get("round") or 0)) + 1
     out = pr.state_dir() / "rounds" / note_key(rel) / f"r{rnd}"
     # stamp first, so the PNG's line numbers are the note's numbers when the agent reads them
-    rep = edit_note(vault, rel, lambda ls: fm_set(ls, {"review_status": "routed", "review_round": rnd}), wait_s=0)
+    rep = edit_note(vault, rel, lambda ls: fm_set(ls, {"review_status": "routed", "review_round": rnd}), wait_s=0,
+                    editor=ctx.editor)
     out.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(vault / rel, out / SNAPSHOT)
+    atomic_write(out / SNAPSHOT, ctx.editor.read_document(rel))
     res, err = None, None
     try:
         res = renderer(rel, out, vault)
@@ -875,106 +951,116 @@ def route(vault: Path, rel: str, side_text: str, st: dict, now: _dt.datetime, se
     new = sum(1 for i in ids if i not in prev)
     removed = sum(1 for i in prev if i not in set(ids))
     line_nums, highlighted = _lines_summary((res or {}).get("anchored"))
+    pngs = (res or {}).get("pngs") or []
+    svgs = (res or {}).get("svgs") or []
     event = {
         "event": "ink", "id": f"inkback:{note_key(rel)}:r{rnd}", "vault": str(vault), "note": rel,
-        "note_path": str(vault / rel), "round": rnd, "owner": fm.get("review_owner") or None,
+        "note_path": str(vault / rel), "round": rnd, "owner": owner, "editor": ctx.editor.name,
         "strokes": len(ids), "new_strokes": new, "erased_strokes": removed, "lines": line_nums,
-        "highlighted": highlighted, "pngs": (res or {}).get("pngs") or [], "anchored": (res or {}).get("anchored"),
+        "highlighted": highlighted, "pngs": pngs, "svgs": svgs, "images": pngs or svgs,
+        "crops": (res or {}).get("crops") or [], "anchored": (res or {}).get("anchored"),
         "render_error": err, "round_dir": str(out),
-        "prompt": agent_prompt(vault, rel, rnd, res, err, len(ids), new, removed),
+        "prompt": agent_prompt(vault, rel, rnd, res, err, len(ids), new, removed, ctx.config, ctx.editor),
     }
     atomic_write(out / "event.json", json.dumps(event, indent=2, ensure_ascii=False) + "\n")
-    done = deliver(event, targets, sender, st)
-    ok = len(done) == len(targets)
+    tg = targets_for(rel, "ink", targets, ctx.config)
+    done = deliver(event, tg, sender, st)
+    ok = len(done) == len(tg)
     n.update(round=rnd, status="routed", routed_at=now.isoformat(timespec="seconds"), stroke_ids=ids,
              round_dir=str(out), delivered=ok)
-    rec = {"event": "route", "note": rel, "round": rnd, "targets": len(targets), "delivered": ok,
-           "render_error": err, "pngs": event["pngs"], "event_file": str(out / "event.json"), "check": rep}
+    rec = {"event": "route", "note": rel, "round": rnd, "targets": len(tg), "delivered": ok,
+           "render_error": err, "pngs": pngs, "svgs": svgs, "event_file": str(out / "event.json"), "check": rep}
     log_event(rec)
     return rec
 
 
-def _event_approved(vault: Path, rel: str, rec: dict, sender: Sender, st: dict, targets: list[str]) -> bool:
-    lines, _, _ = split_note((vault / rel).read_text(encoding="utf-8"))
+def _event_approved(vault: Path, rel: str, rec: dict, sender: Sender, st: dict, targets: list[str],
+                    ctx: Context | None = None) -> bool:
+    ctx = ctx or Context(vault)
+    lines, _, _ = split_note(ctx.editor.read_document(rel))
     fm = fm_get(lines)
+    rt = ctx.config.route_for(rel)
     event = {
         "event": "approved", "id": f"inkback:{note_key(rel)}:approved:r{rec['round']}", "vault": str(vault),
-        "note": rel, "note_path": str(vault / rel), "round": rec["round"], "owner": fm.get("review_owner") or None,
+        "note": rel, "note_path": str(vault / rel), "round": rec["round"],
+        "owner": fm.get("review_owner") or (rt.owner if rt else None) or None, "editor": ctx.editor.name,
         "archived": rec.get("archived"),
         "prompt": f"The reviewer ticked Approve on {rel} (round r{rec['round']}). Go forward with the plan as answered. "
                   f"Note: {vault / rel}",
     }
-    return len(deliver(event, targets, sender, st)) == len(targets)
+    tg = targets_for(rel, "approved", targets, ctx.config)
+    return len(deliver(event, tg, sender, st)) == len(tg)
 
 
-def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debounce_s: float = DEFAULT_DEBOUNCE_S,
+def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debounce_s: float | None = None,
                sender: Sender | None = None, renderer: Renderer | None = None, dry_run: bool = False,
-               targets: list[str] | None = None) -> dict:
-    vault = vault or pr.vault_root()
+               targets: list[str] | None = None, ctx: Context | None = None) -> dict:
+    ctx = ctx or Context(vault)
+    vault = ctx.vault
+    cfg = ctx.config
+    debounce_s = cfg.debounce_s if debounce_s is None else debounce_s
     now = now or now_local()
     t = now.timestamp()
-    sender = sender or default_sender
-    targets = hook_targets() if targets is None else targets
-    renderer = renderer or default_renderer
+    sender = sender or (build_sender(cfg) if cfg.hooks else default_sender)
+    targets = hook_targets(config=cfg) if targets is None else targets
+    if renderer is None:
+        def renderer(rel: str, out: Path, v: Path) -> dict:
+            return pr.render(rel, out, v, editor=ctx.editor)
     summary: dict[str, Any] = {"off": False, "routed": [], "waiting": [], "approved": [], "retried": 0, "errors": []}
     if off_file().exists():
         summary["off"] = True
         return summary
     with state_lock():
         st = load_state()
-        folder = pr.ink_folder(vault)
-        root = vault / folder
         present = set()
-        if root.is_dir():
-            for p in sorted(root.rglob("*.json")):
-                if not p.is_file() or p.name.startswith("."):
-                    continue
-                side = p.relative_to(vault).as_posix()
-                present.add(side)
-                rel = side[len(folder) + 1: -len(".json")]
-                e = st["sidecars"].setdefault(side, {})
-                try:
-                    sto = p.stat()
-                except OSError:
-                    continue
-                statkey = [sto.st_size, sto.st_mtime_ns]
-                if e.get("stat") == statkey and not e.get("pending_fp"):
-                    continue
-                text = p.read_text(encoding="utf-8", errors="replace")
-                fp = ink_fingerprint(text)
-                e["stat"] = statkey
-                if fp is None or fp == e.get("routed_fp"):
-                    e.pop("pending_fp", None)
-                    e.pop("pending_since", None)
-                    continue
-                if not (vault / rel).is_file() or not rel.endswith(".md"):
-                    if e.get("orphan_fp") != fp:
-                        e["orphan_fp"] = fp
-                        log_event({"event": "orphan", "sidecar": side})
-                    continue
-                if e.get("pending_fp") != fp:
-                    e["pending_fp"], e["pending_since"] = fp, t
-                if t - max(sto.st_mtime, float(e["pending_since"])) < debounce_s:
-                    summary["waiting"].append(rel)
-                    continue
-                if dry_run:
-                    summary["routed"].append({"note": rel, "dry_run": True})
-                    continue
-                try:
-                    rec = route(vault, rel, text, st, now, sender, renderer, targets)
-                except (pr.ReviewError, OSError, ValueError) as err:
-                    summary["errors"].append(f"{rel}: {type(err).__name__}: {err}")
-                    log_event({"event": "route-error", "note": rel, "error": str(err)})
-                    continue
-                e["routed_fp"] = fp
+        for cand in ctx.editor.list_ink_candidates():
+            p, side, rel = cand.sidecar, cand.key, cand.note
+            if not cfg.wants(rel):
+                continue
+            present.add(side)
+            e = st["sidecars"].setdefault(side, {})
+            try:
+                sto = p.stat()
+            except OSError:
+                continue
+            statkey = [sto.st_size, sto.st_mtime_ns]
+            if e.get("stat") == statkey and not e.get("pending_fp"):
+                continue
+            text = p.read_text(encoding="utf-8", errors="replace")
+            fp = ink_fingerprint(text)
+            e["stat"] = statkey
+            if fp is None or fp == e.get("routed_fp"):
                 e.pop("pending_fp", None)
                 e.pop("pending_since", None)
-                try:
-                    s2 = p.stat()
-                    e["stat"] = [s2.st_size, s2.st_mtime_ns]
-                except OSError:
-                    pass
-                summary["routed"].append(rec)
+                continue
+            if not (vault / rel).is_file() or not rel.endswith(".md"):
+                if e.get("orphan_fp") != fp:
+                    e["orphan_fp"] = fp
+                    log_event({"event": "orphan", "sidecar": side})
+                continue
+            if e.get("pending_fp") != fp:
+                e["pending_fp"], e["pending_since"] = fp, t
+            if t - max(sto.st_mtime, float(e["pending_since"])) < debounce_s:
+                summary["waiting"].append(rel)
+                continue
+            if dry_run:
+                summary["routed"].append({"note": rel, "dry_run": True})
+                continue
+            try:
+                rec = route(vault, rel, text, st, now, sender, renderer, targets, ctx)
+            except (pr.ReviewError, OSError, ValueError) as err:
+                summary["errors"].append(f"{rel}: {type(err).__name__}: {err}")
+                log_event({"event": "route-error", "note": rel, "error": str(err)})
+                continue
+            e["routed_fp"] = fp
+            e.pop("pending_fp", None)
+            e.pop("pending_since", None)
+            try:
+                s2 = p.stat()
+                e["stat"] = [s2.st_size, s2.st_mtime_ns]
+            except OSError:
+                pass
+            summary["routed"].append(rec)
         for side in [s for s in st["sidecars"] if s not in present]:
             st["sidecars"].pop(side, None)
         # one-tap approval: the footer box on a tracked note going from [ ] to [x]
@@ -984,13 +1070,13 @@ def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debou
             if not p.is_file():
                 continue
             lines, _, _ = split_note(p.read_text(encoding="utf-8", errors="replace"))
-            if fm_get(lines).get("review_status") != "answered" or checkbox_state(lines) is not True:
+            if fm_get(lines).get("review_status") != "answered" or checkbox_state(lines, cfg.approve_text) is not True:
                 continue
             if dry_run:
                 summary["approved"].append({"note": rel, "dry_run": True})
                 continue
-            rec = approve(rel, by="checkbox", vault=vault, now=now, wait_s=0, st=st)
-            _event_approved(vault, rel, rec, sender, st, targets)
+            rec = approve(rel, by="checkbox", vault=vault, now=now, wait_s=0, st=st, ctx=ctx)
+            _event_approved(vault, rel, rec, sender, st, targets, ctx)
             summary["approved"].append(rec)
         if not dry_run:
             keep = []

@@ -108,15 +108,51 @@ golden values produced by the plugin's own TypeScript.
 
 ## Architecture
 
-Three small pieces touch the editor, and everything else (rounds, debounce, hooks, retries, rendering) only talks to
-them:
+The engine (rounds, debounce, rendering, hooks, retries) talks to the editor only through an `EditorAdapter`, and to
+your agent only through hooks. Both are small Python protocols in `inkback.adapters`:
 
-- The note reader: Markdown lines and frontmatter (`core.split_lines`, `loop.fm_get`).
-- The ink reader: the Pencil Layer sidecar parsed into strokes with line anchors (`core.parse_ink`, `core.resolve`).
-- The reply writer: an in-place edit plus the anchor rewrite (`loop.reply`, `loop.reanchor`).
+- `pencil-layer` (default): Obsidian with the Pencil Layer plugin, ink in `Attachments/Ink/<note>.md.json`.
+- `markdown-sidecar`: any Markdown file with a `<note>.ink.json` beside it, for a web canvas, a tablet app with an
+  export step, or your own tool. The whole adapter is about 40 lines.
+- Your own: subclass one, then pick it with `editor = "my_pkg.adapter:MyEditor"` in `inkback.toml` or publish it as
+  an `inkback.editors` entry point.
 
-Obsidian with Pencil Layer is the only editor supported today. Another editor that keeps ink beside a text document,
-Notion or a web editor for example, would need its own version of those three pieces.
+Ink always crosses the boundary in the Pencil Layer v2 schema ([docs/SCHEMA.md](docs/SCHEMA.md)), so a new editor
+converts its format in `read_ink` and `write_ink` and gets rendering and anchoring for free.
+
+## Configuration
+
+Every setting has a default, so a config file is optional. `inkback.toml` (or `.inkback.toml`) is found walking up
+from the current folder or at the vault root, on top of `~/.config/inkback/inkback.toml`; `INKBACK_*` variables and
+flags win over both. `inkback config` prints what is in effect.
+
+```toml
+vault = "~/Notes"
+editor = "pencil-layer"
+
+[watch]
+debounce_s = 15
+include = ["specs/**", "plans/**"]
+
+[reply]
+callout = "obsidian"   # or "github", "blockquote", or "template" with template = "callout.md"
+
+[[hooks]]
+name = "codex"
+command = "codex exec \"$INKBACK_PROMPT\""
+
+[[hooks]]
+url = "https://example.com/ink"
+secret_env = "INKBACK_WEBHOOK_SECRET"   # signs each POST: X-Inkback-Signature-256
+
+[[routes]]
+glob = "specs/**"
+owner = "codex"
+hooks = ["codex"]
+```
+
+Hooks can also be a folder (`dir = "outbox"`, one JSON file per event) or a Python function
+(`entry = "my_pkg.hooks:on_ink"`, or an installed `inkback.hooks` entry point).
 
 ## Demo
 

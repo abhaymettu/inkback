@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "inkback"
-version = "0.1.0"
+version = "0.2.0"
 description = "Ink a Markdown plan with Apple Pencil in Obsidian; your coding agent answers under each stroke."
 readme = "README.md"
 license = "MIT"

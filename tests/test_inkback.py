@@ -55,6 +55,7 @@ class Vault:
         self.state = self.tmp / "state"
         self._old = os.environ.get("INKBACK_STATE")
         os.environ["INKBACK_STATE"] = str(self.state)
+        os.environ["XDG_CONFIG_HOME"] = str(self.tmp / "xdg")
 
     def write(self, rel: str, text: str) -> Path:
         p = self.root / rel

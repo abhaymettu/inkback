@@ -1144,13 +1144,30 @@ def sidecar_rel(note_rel: str, folder: str) -> str:
     return f"{folder}/{note_rel}.json"  # src/store.ts:200-203
 
 
-def resolve(note: str | Path, vault: Path | None = None) -> dict:
+def default_editor(vault: Path) -> Any:
+    """The editor adapter the vault's config names (Pencil Layer when nothing is configured)."""
+    from . import config as _config
+    from .adapters.registry import get_editor
+
+    cfg = _config.load(vault=vault)
+    return get_editor(vault, cfg.editor, cfg.editor_options)
+
+
+def _rel_to(p: Path, root: Path) -> str:
+    try:
+        return p.relative_to(root).as_posix()
+    except ValueError:
+        return p.as_posix()
+
+
+def resolve(note: str | Path, vault: Path | None = None, editor: Any = None) -> dict:
     vault = vault or vault_root()
+    editor = editor or default_editor(vault)
     rel = note_vault_path(note, vault)
-    folder = ink_folder(vault)
-    side = sidecar_rel(rel, folder)
-    path = vault / side
-    return {"vault": str(vault), "note": rel, "ink_folder": folder, "sidecar": side, "sidecar_path": str(path), "exists": path.is_file()}
+    path = editor.resolve_sidecar(rel)
+    folder = getattr(editor, "folder", None) or _rel_to(path.parent, vault)
+    return {"vault": str(vault), "note": rel, "editor": editor.name, "ink_folder": folder, "sidecar": _rel_to(path, vault),
+            "sidecar_path": str(path), "exists": path.is_file()}
 
 
 def slugify(rel: str) -> str:
@@ -1171,14 +1188,14 @@ def render(
     measurer: Callable[[str, Path], dict] | None = None,
     screenshot: bool = True,
     page_h: float = PAGE_MAX_H,
+    editor: Any = None,
 ) -> dict:
     vault = vault or vault_root()
-    info = resolve(note, vault)
-    note_path = vault / info["note"]
-    note_text = note_path.read_text(encoding="utf-8")
+    editor = editor or default_editor(vault)
+    info = resolve(note, vault, editor)
+    note_text = editor.read_document(info["note"])
     lines = split_lines(note_text)
-    side_path = Path(info["sidecar_path"])
-    side_text = side_path.read_text(encoding="utf-8") if side_path.is_file() else None
+    side_text = editor.read_ink(info["note"])
     ink = parse_ink(side_text)
     slug = slugify(info["note"])
     out = Path(out_dir) if out_dir else state_dir() / "renders" / slug
@@ -1364,19 +1381,13 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def scan(vault: Path | None = None) -> list[dict]:
+def scan(vault: Path | None = None, editor: Any = None) -> list[dict]:
     vault = vault or vault_root()
-    folder = ink_folder(vault)
-    root = vault / folder
+    editor = editor or default_editor(vault)
     seen = load_seen()
     rows = []
-    if not root.is_dir():
-        return rows
-    for p in sorted(root.rglob("*.json")):
-        if not p.is_file():
-            continue
-        side = p.relative_to(vault).as_posix()
-        note = side[len(folder) + 1: -len(".json")]
+    for cand in editor.list_ink_candidates():
+        p, side, note = cand.sidecar, cand.key, cand.note
         sha = _sha(p)
         prev = seen.get(side)
         status = "new" if prev is None else ("modified" if prev.get("sha256") != sha else "seen")
@@ -1395,12 +1406,16 @@ def scan(vault: Path | None = None) -> list[dict]:
     return rows
 
 
-def mark_seen(notes: list[str], vault: Path | None = None) -> list[str]:
+pending_rows = scan
+
+
+def mark_seen(notes: list[str], vault: Path | None = None, editor: Any = None) -> list[str]:
     vault = vault or vault_root()
+    editor = editor or default_editor(vault)
     seen = load_seen()
     done = []
     for n in notes:
-        info = resolve(n, vault)
+        info = resolve(n, vault, editor)
         p = Path(info["sidecar_path"])
         if not p.is_file():
             raise ReviewError(f"no ink sidecar for {info['note']} (expected {info['sidecar']})")

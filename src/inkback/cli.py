@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import sys
 import time
 from pathlib import Path
 
 from . import __version__, core, loop
+from . import config as _config
 
 EPILOG = """hooks: `watch --on-ink CMD` runs CMD through the shell with the event JSON on stdin and INKBACK_* variables
 set (INKBACK_EVENT, INKBACK_NOTE, INKBACK_ROUND, INKBACK_PROMPT, INKBACK_ANCHORED, INKBACK_PNGS, INKBACK_OWNER);
@@ -19,7 +21,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="inkback", description="Apple Pencil review loop for Obsidian notes and the "
                                  "Pencil Layer plugin.", epilog=EPILOG,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--vault", help="vault root (default $INKBACK_VAULT, else the current directory)")
+    ap.add_argument("--vault", help="vault root (default: config `vault`, else $INKBACK_VAULT, else the current directory)")
+    ap.add_argument("--config", help="inkback.toml to use (default $INKBACK_CONFIG, else the nearest inkback.toml)")
+    ap.add_argument("--editor", help="editor adapter: pencil-layer (default), markdown-sidecar, or an installed one")
     ap.add_argument("--version", action="version", version=f"inkback {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
     q = sub.add_parser("queue", help="stamp review frontmatter on a note and list it on Review/Review-Queue.md")
@@ -41,9 +45,8 @@ def build_parser() -> argparse.ArgumentParser:
     w.add_argument("--on-ink", action="append", metavar="CMD", help="shell command run per event, JSON on stdin")
     w.add_argument("--webhook", action="append", metavar="URL", help="URL that gets each event as a JSON POST")
     w.add_argument("--once", action="store_true", help="one pass, for cron or a systemd/launchd timer")
-    w.add_argument("--interval", type=float, default=15.0, help="seconds between passes (default 15)")
-    w.add_argument("--debounce-s", type=float, default=loop.DEFAULT_DEBOUNCE_S,
-                   help="ink must be quiet this long before a round starts (default 15)")
+    w.add_argument("--interval", type=float, help="seconds between passes (default: config, else 15)")
+    w.add_argument("--debounce-s", type=float, help="ink must be quiet this long before a round starts (default 15)")
     w.add_argument("--dry-run", action="store_true", help="report what would route; render, send and write nothing")
     w.add_argument("--json", action="store_true")
     rp = sub.add_parser("reply", help="insert an agent callout under an inked line, every ink anchor kept")
@@ -55,7 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--author")
     rp.add_argument("--summary", help="one line for the footer's round entry")
     rp.add_argument("--no-footer", action="store_true")
-    rp.add_argument("--wait-s", type=float, default=loop.DEFAULT_WAIT_S, help="wait this long for fresh ink to settle")
+    rp.add_argument("--wait-s", type=float, help="wait this long for fresh ink to settle (default: config, else 60)")
     rp.add_argument("--json", action="store_true")
     apv = sub.add_parser("approve", help="mark the note approved; --archive-ink moves its ink out of the vault")
     apv.add_argument("note")
@@ -64,15 +67,30 @@ def build_parser() -> argparse.ArgumentParser:
     apv.add_argument("--by", default="agent")
     apv.add_argument("--json", action="store_true")
     sub.add_parser("status", help="tracked notes, rounds and undelivered events").add_argument("--json", action="store_true")
+    cf = sub.add_parser("config", help="print the effective settings and the files they came from")
+    cf.add_argument("--json", action="store_true")
     return ap
+
+
+def load_context(a: argparse.Namespace) -> loop.Context:
+    """Config layers (user file, project file, env), then the --vault / --editor flags on top."""
+    vault = Path(a.vault).expanduser().resolve() if a.vault else None
+    cfg = _config.load(vault=vault, start=Path.cwd(), path=Path(a.config).expanduser() if a.config else None)
+    if cfg.vault is None:
+        cfg = dataclasses.replace(cfg, vault=core.vault_root())
+    if a.editor:
+        cfg = dataclasses.replace(cfg, editor=a.editor)
+    return loop.Context(cfg.vault, cfg)
 
 
 def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
-    vault = Path(a.vault).expanduser().resolve() if a.vault else core.vault_root()
     try:
-        return _run(a, vault)
-    except core.ReviewError as e:
+        ctx = load_context(a)
+        for w in ctx.config.warnings:
+            print(f"inkback: warning: {w}", file=sys.stderr)
+        return _run(a, ctx)
+    except (core.ReviewError, LookupError) as e:
         print(f"inkback: {e}", file=sys.stderr)
         return 2
 
@@ -84,20 +102,39 @@ def _out(a: argparse.Namespace, res: object) -> bool:
     return False
 
 
-def _run(a: argparse.Namespace, vault: Path) -> int:
+def config_summary(ctx: loop.Context) -> dict:
+    d = dataclasses.asdict(ctx.config)
+    d["vault"] = str(ctx.vault)
+    d["editor_adapter"] = repr(ctx.editor)
+    return json.loads(json.dumps(d, default=str))
+
+
+def _run(a: argparse.Namespace, ctx: loop.Context) -> int:
+    vault = ctx.vault
+    ed = ctx.editor
+    if a.cmd == "config":
+        res = config_summary(ctx)
+        if not _out(a, res):
+            print(f"vault: {res['vault']}\neditor: {res['editor']}\nsources: {', '.join(res['sources']) or '(defaults only)'}")
+            for k in ("debounce_s", "interval_s", "wait_s", "callout", "render_format", "approve_text"):
+                print(f"{k}: {res[k]}")
+            print(f"hooks: {len(res['hooks'])}, routes: {len(res['routes'])}")
+            for w in res["warnings"]:
+                print(f"warning: {w}")
+        return 0
     if a.cmd == "queue":
         res = core.queue(a.note, a.title, vault, owner=a.owner)
         print(f"{'queued' if res['added'] else 'already queued'}: {res['note']}"
               f"{' (copied in)' if res['copied'] else ''} -> {res['queue']}")
     elif a.cmd == "resolve":
-        res = core.resolve(a.note, vault)
+        res = core.resolve(a.note, vault, ed)
         if not _out(a, res):
             print(res["sidecar_path"])
             if not res["exists"]:
                 print("(no ink yet)", file=sys.stderr)
         return 0 if res["exists"] else 3
     elif a.cmd == "render":
-        res = core.render(a.note, Path(a.out).expanduser() if a.out else None, vault)
+        res = core.render(a.note, Path(a.out).expanduser() if a.out else None, vault, editor=ed)
         if not _out(a, res):
             if not res["sidecar_exists"]:
                 print("note: no ink sidecar yet, rendered text only", file=sys.stderr)
@@ -108,10 +145,10 @@ def _run(a: argparse.Namespace, vault: Path) -> int:
             print(res["anchored"])
     elif a.cmd == "pending":
         if a.mark_seen:
-            for s in core.mark_seen(a.mark_seen, vault):
+            for s in core.mark_seen(a.mark_seen, vault, ed):
                 print(f"marked seen: {s}")
             return 0
-        rows = core.scan(vault)
+        rows = core.scan(vault, ed)
         show = rows if a.all else [r for r in rows if r["status"] != "seen"]
         if _out(a, show):
             return 0
@@ -121,10 +158,10 @@ def _run(a: argparse.Namespace, vault: Path) -> int:
             flags = ("" if r["note_exists"] else "  [note missing]") + ("  [malformed]" if r["malformed"] else "")
             print(f"{r['status']:8} {r['mtime']}  {r['strokes']:4} strokes  {r['note']}{flags}")
     elif a.cmd == "watch":
-        return _watch(a, vault)
+        return _watch(a, ctx)
     elif a.cmd == "reply":
         res = loop.reply(a.note, a.body, a.after_line, a.kind, a.rnd, a.author, a.summary, vault, wait_s=a.wait_s,
-                         footer=not a.no_footer)
+                         footer=not a.no_footer, ctx=ctx)
         if not _out(a, res):
             at = res["inserted_at"]
             print(f"replied on {res['note']} (r{res['round']})"
@@ -132,7 +169,7 @@ def _run(a: argparse.Namespace, vault: Path) -> int:
             print(loop.describe_check(res["check"]))
         return 4 if res["check"]["displaced"] else 0
     elif a.cmd == "approve":
-        res = loop.approve(a.note, a.archive_ink, a.msg, a.by, vault)
+        res = loop.approve(a.note, a.archive_ink, a.msg, a.by, vault, ctx=ctx)
         if not _out(a, res):
             print(f"approved {res['note']} (r{res['round']})" + ("; queue entry ticked" if res["queue_ticked"] else "")
                   + (f"; ink archived to {res['archived']}" if res["archived"] else ""))
@@ -150,13 +187,17 @@ def _run(a: argparse.Namespace, vault: Path) -> int:
     return 0
 
 
-def _watch(a: argparse.Namespace, vault: Path) -> int:
-    targets = loop.hook_targets(a.on_ink, a.webhook)
+def _watch(a: argparse.Namespace, ctx: loop.Context) -> int:
+    cfg = ctx.config
+    targets = loop.hook_targets(a.on_ink, a.webhook, cfg)
+    interval = cfg.interval_s if a.interval is None else a.interval
+    sender = loop.build_sender(cfg)
     if not a.json and not a.once:
-        print(f"inkback watch: {vault} every {a.interval:g}s, {len(targets)} hook(s)"
+        print(f"inkback watch: {ctx.vault} ({ctx.editor.name}) every {interval:g}s, {len(targets)} hook(s)"
               + ("" if targets else "; events are written to each round's event.json"))
     while True:
-        res = loop.watch_once(vault, debounce_s=a.debounce_s, dry_run=a.dry_run, targets=targets)
+        res = loop.watch_once(ctx.vault, debounce_s=a.debounce_s, dry_run=a.dry_run, targets=targets, sender=sender,
+                              ctx=ctx)
         busy = res["routed"] or res["approved"] or res["errors"] or res["retried"]
         if _out(a, res):
             pass
@@ -176,4 +217,4 @@ def _watch(a: argparse.Namespace, vault: Path) -> int:
         if a.once:
             return 1 if res["errors"] else 0
         sys.stdout.flush()
-        time.sleep(max(1.0, a.interval))
+        time.sleep(max(1.0, interval))
