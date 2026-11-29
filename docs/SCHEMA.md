@@ -63,7 +63,7 @@ Coordinates: `x` relative to the left edge of `.cm-content`, `y` relative to the
 
 ## Render output (`inkback render`)
 
-`render` writes into its output folder, named by the note's slug:
+`render` writes into its output folder (default `renders/<slug>-<hash>` under the state folder, one per note). `{slug}` is the lowercased filename stem; when the folder already holds another note's render under that stem, it is `<slug>-<hash>`, the first six hex digits of the SHA-1 of the vault-relative path.
 
 | File | When |
 |---|---|
@@ -77,7 +77,7 @@ Layout engines (`layout_engine` in anchored.json): `chromium` measures every lin
 
 `anchored.json` top-level keys: `note`, `sidecar`, `sidecar_exists`, `sidecar_sha256`, `sidecar_malformed`, `strokes_dropped`, `ink_version`, `layout_engine`, `formats`, `prior_strokes` (count of stroke ids from earlier rounds, `null` on a first render), `content_width`, `rendered_at`, `strokes`, `spaces[]`, `pages[]`, `clusters[]`.
 
-`pages[]`: `{index, png, svg, lines: [first, last], y: [top, bottom], width_px, height_px}`; `png` or `svg` is `null` when that format was not written.
+`pages[]`: `{index, png, svg, lines: [first, last], y: [top, bottom], width_px, height_px}`; `png` or `svg` is `null` when that format was not written. `width_px` and `height_px` are the PNG size (2x) when PNGs were written, else the SVG size (1x).
 
 `clusters[]` (strokes whose padded boxes touch, 10 px):
 

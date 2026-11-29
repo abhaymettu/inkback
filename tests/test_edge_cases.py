@@ -317,3 +317,36 @@ class TestSdkContextFindsProjectConfig(LoopCase):
         finally:
             os.chdir(old)
         self.assertEqual(ctx.config.debounce_s, 3.0)
+
+
+class TestRenderSharedStem(LoopCase):
+    """Two notes with one filename stem (a/plan.md, b/plan.md) must not delete or overwrite each other's renders."""
+
+    def two_notes(self) -> tuple[str, str]:
+        a = self.v.fixture("a/plan.md")
+        b = self.v.fixture("b/plan.md")
+        return a, b
+
+    def test_shared_out_dir_keeps_both_notes(self) -> None:
+        a, b = self.two_notes()
+        out = self.v.tmp / "shared"
+        ra = pr.render(a, out, self.v.root, fmt="svg", layout="estimate")
+        rb = pr.render(b, out, self.v.root, fmt="svg", layout="estimate")
+        for f in ra["svgs"]:
+            self.assertTrue(Path(f).is_file(), f"{f} of a/plan.md was deleted by b/plan.md's render")
+        self.assertNotEqual(ra["anchored"], rb["anchored"])
+        self.assertEqual(json.loads(Path(ra["anchored"]).read_text())["note"], "a/plan.md")
+        self.assertEqual(json.loads(Path(rb["anchored"]).read_text())["note"], "b/plan.md")
+
+    def test_default_out_dir_differs_per_note(self) -> None:
+        a, b = self.two_notes()
+        ra = pr.render(a, None, self.v.root, fmt="svg", layout="estimate")
+        rb = pr.render(b, None, self.v.root, fmt="svg", layout="estimate")
+        self.assertNotEqual(ra["out"], rb["out"])
+
+    def test_svg_only_pages_report_svg_pixel_size(self) -> None:
+        note = self.v.fixture()
+        res = pr.render(note, self.v.tmp / "o", self.v.root, fmt="svg", layout="estimate")
+        page = json.loads(Path(res["anchored"]).read_text())["pages"][0]
+        svg = Path(res["svgs"][0]).read_text()
+        self.assertIn(f'width="{page["width_px"]}"', svg)

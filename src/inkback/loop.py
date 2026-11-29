@@ -172,8 +172,7 @@ def note_ext(editor: Any) -> str:
     return ext if isinstance(ext, str) and ext else ".md"
 
 
-def note_key(rel: str) -> str:
-    return f"{pr.slugify(rel)}-{hashlib.sha1(rel.encode('utf-8')).hexdigest()[:6]}"
+note_key = pr.note_key
 
 
 def atomic_write(path: Path, text: str) -> None:

@@ -1433,6 +1433,25 @@ def slugify(rel: str) -> str:
     return s or "note"
 
 
+def note_key(rel: str) -> str:
+    """slugify(rel) plus a short hash of the full vault-relative path: unique per note, stable across runs."""
+    return f"{slugify(rel)}-{hashlib.sha1(rel.encode('utf-8')).hexdigest()[:6]}"
+
+
+def _render_slug(rel: str, out: Path) -> str:
+    """File prefix in `out`: the plain slug, unless an earlier render of another note with the same stem holds it."""
+    slug = slugify(rel)
+    prev = out / f"{slug}.anchored.json"
+    if prev.is_file():
+        try:
+            other = json.loads(prev.read_text(encoding="utf-8")).get("note")
+        except (OSError, ValueError, AttributeError):
+            other = None
+        if other is not None and other != rel:
+            return note_key(rel)
+    return slug
+
+
 # ---------------------------------------------------------------------------------------------
 # render
 # ---------------------------------------------------------------------------------------------
@@ -1473,9 +1492,9 @@ def render(
     lines = split_lines(note_text)
     side_text = editor.read_ink(info["note"])
     ink = parse_ink(side_text)
-    slug = slugify(info["note"])
-    out = Path(out_dir) if out_dir else state_dir() / "renders" / slug
+    out = Path(out_dir) if out_dir else state_dir() / "renders" / note_key(info["note"])
     out.mkdir(parents=True, exist_ok=True)
+    slug = _render_slug(info["note"], out)
     for pat in (f"{slug}.p*.png", f"{slug}.p*.svg", f"{slug}.c*.png", f"{slug}.c*.svg"):
         for old in out.glob(pat):
             old.unlink()
@@ -1533,6 +1552,7 @@ def render(
             return len(pages)
 
         page_meta: list[dict[str, Any]] = []
+        px_scale = SCALE if want_png else 1  # PNG pages are 2x; an SVG page is sized in CSS pixels
         for k, (a, b) in enumerate(pages):
             ls = lines_in_band(lay, a - top, b - top)
             page_meta.append({
@@ -1541,8 +1561,8 @@ def render(
                 "svg": f"{slug}.p{k + 1}.svg" if want_svg else None,
                 "lines": [ls[0] + 1, ls[-1] + 1] if ls else [],
                 "y": [round(a, 1), round(b, 1)],
-                "width_px": page_w * SCALE,
-                "height_px": math.ceil(HEADER_H + (b - a)) * SCALE,
+                "width_px": page_w * px_scale,
+                "height_px": math.ceil(HEADER_H + (b - a)) * px_scale,
             })
 
         # anchored index
