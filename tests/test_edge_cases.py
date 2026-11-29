@@ -66,6 +66,30 @@ class TestOwnWritesAreNotInk(LoopCase):
         self.assertEqual(self.watch(60, sent)["routed"][0]["round"], 2, "the new stroke still starts round 2")
 
 
+class TestReplyToEarlierRound(LoopCase):
+    def test_after_line_maps_through_that_rounds_snapshot(self) -> None:
+        note = self.v.fixture()
+        ink = self.ink_path(note)
+        self.set_mtime(ink, at(-60))
+        sent = Sent()
+        self.watch(0, sent)
+        self.watch(20, sent)
+        r1 = (Path(rl.load_state()["notes"][note]["round_dir"]) / rl.SNAPSHOT).read_text().split("\n")
+        rl.reply(note, "First answer.", r1.index(LR) + 1, rnd=1, vault=self.v.root, wait_s=0)
+        self.add_stroke(note, "r2a", "  > First answer.")
+        self.set_mtime(ink, at(70))
+        self.watch(75, sent)
+        self.assertEqual(self.watch(100, sent)["routed"][0]["round"], 2)
+        n = r1.index(RISK) + 1
+        res = rl.reply_many(note, [{"after_line": n, "body": "Late answer to round 1."}], rnd=1, vault=self.v.root,
+                            wait_s=0)
+        self.assertEqual(res["replies"][0]["mapped_from"], n, "round 1's PNG numbering was used")
+        lines = self.lines(note)
+        at_line = res["replies"][0]["inserted_at"]
+        self.assertTrue(lines[at_line - 1].startswith("> [!"))
+        self.assertGreater(at_line, lines.index(RISK) + 1, "the reply sits below the line it answers")
+
+
 class TestQuietWait(LoopCase):
     def test_waits_for_a_quiet_point_inside_wait_s(self) -> None:
         side = self.v.write("fresh.json", "{}")
@@ -74,6 +98,31 @@ class TestQuietWait(LoopCase):
         self.assertGreaterEqual(time.time() - t0, 0.2)
         self.v.write("fresh.json", "{}")
         self.assertFalse(rl.sidecar_quiet(side, 5, 0.5), "a quiet point past wait_s fails at once")
+
+
+class TestStateFollowsFrontmatter(LoopCase):
+    def test_reply_to_round_1_keeps_state_on_round_2(self) -> None:
+        note = self.v.fixture()
+        ink = self.ink_path(note)
+        self.set_mtime(ink, at(-60))
+        sent = Sent()
+        self.watch(0, sent)
+        self.watch(20, sent)
+        rl.reply(note, "First answer.", self.ln(note, LR), rnd=1, vault=self.v.root, wait_s=0)
+        self.add_stroke(note, "r2a", "  > First answer.")
+        self.set_mtime(ink, at(70))
+        self.watch(75, sent)
+        self.watch(100, sent)
+        rl.reply(note, "Late answer.", self.ln(note), rnd=1, vault=self.v.root, wait_s=0)
+        self.assertEqual(rl.load_state()["notes"][note]["round"], 2)
+
+    def test_reply_after_approval_keeps_state_approved(self) -> None:
+        note = self.v.fixture()
+        rl.reply(note, "First answer.", self.ln(note), rnd=1, vault=self.v.root, wait_s=0)
+        rl.approve(note, vault=self.v.root, wait_s=0)
+        rl.reply(note, "A late note.", self.ln(note, LR), rnd=1, vault=self.v.root, wait_s=0)
+        self.assertEqual(rl.fm_get(self.lines(note))["review_status"], "approved")
+        self.assertEqual(rl.load_state()["notes"][note]["status"], "approved")
 
 
 class TestTransientSidecar(LoopCase):

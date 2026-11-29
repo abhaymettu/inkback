@@ -782,9 +782,11 @@ def reply_many(note: str | Path, replies: list[dict], rnd: int | None = None, au
         r = rnd or current_round(lines) or 1
         info["round"] = r
         out = list(lines)
-        snap = Path(str(known.get("round_dir") or "")) / SNAPSHOT
+        snap = pr.state_dir() / "rounds" / note_key(rel) / f"r{r}" / SNAPSHOT
+        if not snap.is_file() and known.get("round") == r and known.get("round_dir"):
+            snap = Path(str(known["round_dir"])) / SNAPSHOT
         base = out
-        if known.get("round") == r and known.get("round_dir") and snap.is_file():
+        if snap.is_file():
             base, _, _ = split_note(snap.read_text(encoding="utf-8"))
             base = to_canonical(base, cfg.frontmatter)
         mp = line_map(base, out) if base is not out and base else None
@@ -809,6 +811,7 @@ def reply_many(note: str | Path, replies: list[dict], rnd: int | None = None, au
             entry = f"- Round {r}: answered ({stamp(now)})" + (f": {summary.strip()}" if summary else "")
             out = ensure_footer(out, entry, round_prefix=None if summary else f"- Round {r}: answered",
                                 approve_text=cfg.approve_text)
+        info["status"] = "approved" if status == "approved" else "answered"
         if status != "approved":
             out = fm_set(out, {"review_status": "answered", "review_round": max(r, current_round(out))})
         if out != mid:  # footer and frontmatter edits can shift the inserted blocks
@@ -826,7 +829,10 @@ def reply_many(note: str | Path, replies: list[dict], rnd: int | None = None, au
     with state_lock():
         st = load_state()
         n = st["notes"].setdefault(rel, {})
-        n.update(status="answered", round=info.get("round"), answered_at=(now or now_local()).isoformat(timespec="seconds"))
+        # state follows the frontmatter: an approved note stays approved, and a reply to an earlier round
+        # never moves the latest round back
+        n.update(status=info.get("status", "answered"), round=max(int(n.get("round") or 0), int(info.get("round") or 0)),
+                 answered_at=(now or now_local()).isoformat(timespec="seconds"))
         save_state(st)
     log_event({"event": "reply", "note": rel, "round": info.get("round"), "replies": len(items), "check": rep})
     return res
