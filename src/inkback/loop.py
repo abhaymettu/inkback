@@ -47,13 +47,13 @@ MIN_INTERVAL_S = 0.1  # floor for the watch loop's sleep, so interval_s = 0 poll
 MAX_ATTEMPTS = 40  # an undelivered event is retried each pass (~10 min at 15 s), then dropped and logged
 FOOTER_HEADING = "## Review status"
 APPROVE_TEXT = "Approve and go forward"
-CHECKBOX_RE = re.compile(r"^(\s*[-*+]\s+)\[( |x|X)\](\s+Approve\b.*)$")  # any "Approve ..." task in the footer
+CHECKBOX_RE = re.compile(r"^(\s*[-*+]\s+)\[( |x|X)\](\s+Approve(?!\w).*)$")  # any "Approve ..." task in the footer
 
 
 def checkbox_re(approve_text: str = APPROVE_TEXT) -> re.Pattern[str]:
     """Any "Approve ..." task, plus tasks starting with a configured approve text that does not say Approve."""
     first = re.escape(approve_text.split()[0]) if approve_text.strip() else "Approve"
-    return re.compile(rf"^(\s*[-*+]\s+)\[( |x|X)\](\s+(?:Approve|{first})\b.*)$")
+    return re.compile(rf"^(\s*[-*+]\s+)\[( |x|X)\](\s+(?:Approve|{first})(?!\w).*)$")
 STATUSES = ("waiting_for_ink", "routed", "answered", "approved")
 KINDS = {
     "answer": ("note", "Agent reply"),
@@ -1336,7 +1336,7 @@ def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debou
                 lines, _, _ = split_note(ctx.editor.read_document(rel))
             except (OSError, UnicodeDecodeError):
                 continue
-            if fm_review(lines, cfg.frontmatter).get("review_status") != "answered" \
+            if fm_review(lines, cfg.frontmatter).get("review_status") == "approved" \
                     or checkbox_state(lines, cfg.approve_text) is not True:
                 continue
             if dry_run:

@@ -85,7 +85,7 @@ Variables: `$default` (the built-in prompt), `$note`, `$note_path`, `$round`, `$
 
 | key | default | meaning |
 |---|---|---|
-| `text` | `"Approve and go forward"` | label of the footer checkbox; ticking it approves the note |
+| `text` | `"Approve and go forward"` | label of the footer checkbox; ticking it approves the note. A box matches when its label starts with `Approve` or with this text's first word, as a whole word |
 | `archive_dir` | `$INKBACK_STATE/archive` | where `approve --archive-ink` moves a note's sidecar, as `<archive_dir>/<note key>/r<N>` |
 
 ### `[render]`

@@ -415,3 +415,21 @@ class TestDeliveryFailures(LoopCase):
                 raise RuntimeError("network down")
 
         self.assertFalse(HookSet([Boom()])("boom", {"event": "ink", "id": "x"}))
+
+
+class TestApproveBox(LoopCase):
+    def test_approve_text_ending_in_punctuation_matches_its_own_box(self) -> None:
+        for text in ("Go!", "LGTM!", "Ship it."):
+            with self.subTest(text):
+                self.assertTrue(rl.checkbox_re(text).match(f"- [x] {text}"))
+        self.assertFalse(rl.checkbox_re().match("- [x] Approved earlier"))
+
+    def test_ticked_box_on_a_routed_note_approves(self) -> None:
+        sent, _ = self.routed()
+        note = "specs/qwen3-8b-sft-r4.md"
+        p = self.v.root / note
+        text = p.read_text()
+        self.assertIn("- [ ] Approve", text)
+        p.write_text(text.replace("- [ ] Approve", "- [x] Approve", 1))  # the reviewer ticks the box
+        r = self.watch(60, sent)
+        self.assertEqual([a["note"] for a in r["approved"]], [note], r)

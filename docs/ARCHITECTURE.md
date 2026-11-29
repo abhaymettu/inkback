@@ -43,7 +43,7 @@ The package imports only the standard library. Chromium is an optional external 
 4. **Record.** The round folder `$INKBACK_STATE/rounds/<note key>/r<N>/` receives the pages, `anchored.json`, `note-snapshot.md` (the note exactly as rendered) and `event.json`. Frontmatter gets `review_status: routed` and `review_round: N`.
 5. **Deliver.** The event goes to each target allowed by the note's route and the hook's `events`. A target that fails is queued in the outbox on its own; one that succeeded is never called again for that round.
 6. **Answer.** `reply` maps each line number from `note-snapshot.md` to the current note, inserts the callout, and re-anchors the ink in the same edit.
-7. **Approve.** `approve` ticks the footer checkbox, sets `review_status: approved`, ticks the queue entry, and with `--archive-ink` moves the sidecar out of the vault.
+7. **Approve.** `approve`, or the reviewer ticking the footer checkbox on any tracked note not yet approved, ticks the footer checkbox, sets `review_status: approved`, ticks the queue entry, and with `--archive-ink` moves the sidecar out of the vault.
 
 Ink drawn after step 2 starts round N+1. Its event counts only strokes whose ids were not in round N.
 
