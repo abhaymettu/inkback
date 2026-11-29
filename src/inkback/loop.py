@@ -602,7 +602,7 @@ def edit_note(vault: Path | None, rel: str, fn: Callable[[list[str]], list[str]]
         if final is not None:
             after = _resolve_all(new_cm, final)
             report.update(sidecar=str(side_path), anchors=len(after), after=_counts(after),
-                          displaced=sum(1 for (r, _), e in zip(after, expected) if r != e))
+                          displaced=_displaced(new_cm, final, after, expected, want_words))
         return report
     ed.write_document(rel, new_text)
     final = data
@@ -627,9 +627,14 @@ def edit_note(vault: Path | None, rel: str, fn: Callable[[list[str]], list[str]]
         report["sidecar"] = str(side_path)
         report["anchors"] = len(after)
         report["after"] = _counts(after)
-        report["displaced"] = (sum(1 for (r, _), e in zip(after, expected) if r != e)
-                               + sum(1 for w, e in zip(_word_lines(new_cm, final), want_words) if w != e))
+        report["displaced"] = _displaced(new_cm, final, after, expected, want_words)
     return report
+
+
+def _displaced(new_cm: list[str], final: dict, after: list, expected: list[int], want_words: list[int]) -> int:
+    """Anchors off their mapped line plus char/text references off their mapped line."""
+    return (sum(1 for (r, _), e in zip(after, expected) if r != e)
+            + sum(1 for w, e in zip(_word_lines(new_cm, final), want_words) if w != e))
 
 
 def describe_check(rep: dict) -> str:

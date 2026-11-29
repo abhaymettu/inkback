@@ -350,3 +350,27 @@ class TestRenderSharedStem(LoopCase):
         page = json.loads(Path(res["anchored"]).read_text())["pages"][0]
         svg = Path(res["svgs"][0]).read_text()
         self.assertIn(f'width="{page["width_px"]}"', svg)
+
+
+class TestDryRunDisplaced(LoopCase):
+    def test_dry_run_counts_displaced_char_references_like_a_real_edit(self) -> None:
+        from inkback.adapters.base import FileSidecarAdapter
+        note = self.v.fixture()
+        side = self.ink_path(note)
+        d = json.loads(side.read_text())
+        s = next(x for x in d["strokes"] if isinstance(x.get("anchor"), dict))
+        al = int(s["anchor"]["line"])
+        s["char"] = {"line": al + 2, "ch": 0}  # a reference two lines below the anchor
+        side.write_text(json.dumps(d))
+        real = FileSidecarAdapter.reanchor_ink
+
+        def keeps_char_lines(self, old, new, data):  # an adapter that moves anchors only
+            _, expected = real(self, old, new, data)
+            return json.loads(json.dumps(data)), expected
+
+        edit = lambda ls: ls[:al + 1] + ["An inserted line."] + ls[al + 1:]
+        with mock.patch.object(FileSidecarAdapter, "reanchor_ink", keeps_char_lines):
+            dry = rl.edit_note(self.v.root, note, edit, wait_s=0, debounce_s=0, dry_run=True)
+            wet = rl.edit_note(self.v.root, note, edit, wait_s=0, debounce_s=0)
+        self.assertGreater(wet["displaced"], 0)
+        self.assertEqual(dry["displaced"], wet["displaced"])
