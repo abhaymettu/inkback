@@ -8,8 +8,9 @@ on:
 permissions:
   contents: read
 
+# Every commit on main gets a complete run; a pull request cancels its superseded runs.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 jobs:
