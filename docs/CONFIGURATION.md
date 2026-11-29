@@ -131,7 +131,7 @@ Each table is one delivery target for round events. `type` selects the adapter; 
 | `url` | webhook | `http://` or `https://` endpoint; receives the event as a JSON POST; 2xx means delivered |
 | `secret_env` | webhook | name of the environment variable that holds the HMAC secret; the secret itself never appears in the file |
 | `headers` | webhook | table of extra request headers |
-| `dir` | file | folder that receives `<event id>.json`, written atomically |
+| `dir` | file | folder that receives one JSON file per event, written atomically; the name is the event id with every run of characters outside `A-Z a-z 0-9 . _ -` replaced by `_` |
 | `entry` | python | `package.module:function`, or the name of an installed `inkback.hooks` entry point; called with the event dict, and a return of `False` or an exception means not delivered |
 
 Webhook requests carry `Content-Type: application/json`, `X-Inkback-Event`, `X-Inkback-Delivery` (event id) and `X-Inkback-Timestamp`. With a secret, `X-Inkback-Signature-256` is `sha256=` followed by the hex HMAC-SHA256 of the raw body; `inkback.adapters.hooks.verify(secret, body, header)` checks it in constant time. A failed delivery goes to the retry outbox under its target string, so retries survive a restart without writing a secret to disk.

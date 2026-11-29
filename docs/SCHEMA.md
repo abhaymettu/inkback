@@ -31,7 +31,7 @@ README, "Where your ink is stored and how sync works": "With **Obsidian Sync**, 
 |---|---|---|
 | `id` | string | unique; duplicates regenerated (`:518`) |
 | `tool` | `"pen"` or `"highlighter"` | anything else loads as `pen` (`src/model.ts:6`, `:386`) |
-| `color` | `"ink"` or CSS color | `"ink"` = theme text color; on paper `PAPER_INK = #1a1a1a` (`src/inkColor.ts:17-18`). Palette: pen `#FF0000 #03468F #F59A23 #93419C #007355 #F65353`, highlighter `#39FF14 #FFF01F #BC13FE #1F51FF` (`src/settings.ts:140-155`) |
+| `color` | `"ink"` or CSS color | `"ink"` = theme text color; on paper `PAPER_INK = #1a1a1a` (`src/inkColor.ts:17-18`). A pen hex color with relative luminance below 0.12 or above 0.9 also renders as `PAPER_INK`, so black and white pens stay legible on white; highlighters keep their color. Palette: pen `#FF0000 #03468F #F59A23 #93419C #007355 #F65353`, highlighter `#39FF14 #FFF01F #BC13FE #1F51FF` (`src/settings.ts:140-155`) |
 | `size` | number px | ballpoint line width; notes/highlighter perfect-freehand size. Fallbacks 1.6 / 12 (`src/model.ts:214-215`, `:396`) |
 | `style` | `"ball" "dashed" "dotted" "notes"` | pens only, missing means `ball`; `dotted` renders as dashed (`src/model.ts:16`, `:401`) |
 | `anchor` | `{line, hash}` | 0-based line at save time + `hashLine` of its text (`src/model.ts:53-58`) |

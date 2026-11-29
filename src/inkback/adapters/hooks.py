@@ -127,7 +127,7 @@ _SAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 class FileDropHook:
-    """Writes each event to `<dir>/<event id>.json` (atomic), for a queue another process drains."""
+    """Writes each event to `<dir>/<event id>.json` (atomic, unsafe filename characters as `_`), for a queue another process drains."""
 
     def __init__(self, dir: str | Path, events: tuple[str, ...] = HOOK_EVENTS) -> None:
         self.dir = Path(dir).expanduser()
