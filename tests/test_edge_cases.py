@@ -258,6 +258,36 @@ class TestChromeHang(LoopCase):
         self.assertIn("--user-data-dir=", args, "a throwaway profile keeps Chrome off the user's own profile")
         self.assertIn("--no-first-run", args)
 
+    def test_each_call_gets_its_own_profile(self) -> None:
+        log = self.v.tmp / "profiles.txt"
+        chrome = self.fake_chrome(f'for a in "$@"; do case "$a" in --user-data-dir=*) echo "$a" >> {log};; esac; done')
+        work = self.v.tmp / "work"
+        work.mkdir()
+        for _ in range(2):
+            pr._run_chrome(str(chrome), ["--dump-dom", "about:blank"], work, "test call")
+        dirs = log.read_text().split()
+        self.assertEqual(len(dirs), 2)
+        self.assertNotEqual(dirs[0], dirs[1], "a Chrome still exiting must not own the next call's profile")
+
+    def test_timeout_kills_chrome_helpers_too(self) -> None:
+        pid_file = self.v.tmp / "helper.pid"
+        out = self.v.tmp / "shot.png"
+        chrome = self.fake_chrome(f"sleep 60 &\necho $! > {pid_file}\necho png > {out}\nsleep 60")
+        work = self.v.tmp / "work"
+        work.mkdir()
+        with mock.patch.dict("os.environ", {"INKBACK_CHROME_TIMEOUT_S": "1"}):
+            pr._run_chrome(str(chrome), [], work, "screenshot", done=lambda r: out.is_file())
+        pid = int(pid_file.read_text())
+        for _ in range(50):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            os.kill(pid, 9)
+            self.fail("a helper Chrome started survived the timeout and keeps the profile locked")
+
 
 class TestHookConfigEdges(LoopCase):
     def test_two_hooks_with_one_name_or_target_is_an_error(self) -> None:

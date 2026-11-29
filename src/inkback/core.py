@@ -8,6 +8,7 @@ Chrome or $INKBACK_CHROME), stdlib only otherwise.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as _dt
 import hashlib
 import html
@@ -17,6 +18,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -821,23 +823,49 @@ def chrome_timeout_s() -> float:
 
 def _run_chrome(chrome: str, extra: list[str], workdir: Path, what: str,
                 done: Callable[[subprocess.CompletedProcess], bool] | None = None) -> subprocess.CompletedProcess:
-    """One headless Chromium call with a throwaway profile under workdir. A call past the timeout is killed; if
+    """One headless Chromium call with its own throwaway profile under workdir, in its own process group (POSIX) so
+    no helper outlives it. A call past the timeout is killed with its helpers; if
     `done` says its output is already there (Chrome wrote it, then stalled on exit), the result is kept, else it is
     a ReviewError."""
-    profile = workdir / "chrome-profile"
+    profile = Path(tempfile.mkdtemp(prefix="chrome-profile-", dir=workdir))  # own profile: no singleton handoff
     args = _chrome_base(chrome) + [f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
                                    "--disable-extensions", "--use-mock-keychain", "--password-store=basic",
                                    "--disable-background-networking", "--disable-component-update", "--disable-sync"] + extra
     limit = chrome_timeout_s()
+    posix = os.name == "posix"
+    p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         start_new_session=posix)  # own process group, so helpers die with it
     try:
-        return subprocess.run(args, check=False, capture_output=True, text=True, timeout=limit)
+        out, err = p.communicate(timeout=limit)
+        return subprocess.CompletedProcess(args, p.returncode, out, err)
     except subprocess.TimeoutExpired as e:
+        _kill_chrome(p, posix)
+        try:
+            out, err = p.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            out, err = e.stdout, e.stderr
         dec = lambda b: b.decode("utf-8", "replace") if isinstance(b, bytes) else (b or "")
-        r = subprocess.CompletedProcess(args, -9, dec(e.stdout), dec(e.stderr))
+        r = subprocess.CompletedProcess(args, -9, dec(out), dec(err))
         if done is not None and done(r):
             return r
         raise ReviewError(f"Chromium {what} did not finish in {limit:g} s ({chrome}); set INKBACK_CHROME_TIMEOUT_S, "
                           "point INKBACK_CHROME at chromium-headless-shell, or render with --layout estimate") from e
+    finally:
+        if posix:  # helpers left behind after a normal exit
+            with contextlib.suppress(OSError):
+                os.killpg(p.pid, signal.SIGKILL)
+
+
+def _kill_chrome(p: subprocess.Popen, posix: bool) -> None:
+    """Kill a Chromium call and every helper it started."""
+    if posix:
+        with contextlib.suppress(OSError):
+            os.killpg(p.pid, signal.SIGKILL)
+    else:
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True, check=False, timeout=10)
+    with contextlib.suppress(OSError):
+        p.kill()
 
 
 def chrome_measure(html_doc: str, workdir: Path) -> dict:
