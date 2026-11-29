@@ -43,7 +43,7 @@ options = { suffix = ".ink.json", note_ext = ".md" }
 
 | key | default | meaning |
 |---|---|---|
-| `debounce_s` | `15` | seconds a sidecar must stay unchanged before a round starts |
+| `debounce_s` | `15` | seconds a sidecar must stay unchanged before a round starts; `reply` and `approve` also leave ink younger than this to the plugin |
 | `interval_s` | `15` | seconds between watch passes |
 | `include` | `[]` (all notes) | globs; when set, only matching notes are watched |
 | `exclude` | `[]` | globs; matching notes are skipped |

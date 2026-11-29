@@ -514,14 +514,18 @@ def edit_note(vault: Path, rel: str, fn: Callable[[list[str]], list[str]], debou
     if data is not None and new_data is not None and new_data != data:
         # Compare the stored bytes, not read_ink(): an adapter may derive anchors from the note text just written.
         unchanged = _raw(side_path) == side_raw if side_raw is not None else ed.read_ink(rel) == side_text
-        if sidecar_quiet(side_path, debounce_s, wait_s) and unchanged:
+        quiet = sidecar_quiet(side_path, debounce_s, wait_s)
+        if quiet and unchanged:
             ed.write_ink(rel, json.dumps(new_data, ensure_ascii=False, separators=(",", ":")))
             report["sidecar_rewritten"] = True
             if side_path.is_file():
                 report["sidecar_sha256"] = record_own_write(side_path)
             final = new_data
-        else:
+        elif not unchanged:
             report["sidecar_skipped"] = "ink changed during the edit; anchors left to the plugin's hash search"
+        else:
+            report["sidecar_skipped"] = (f"ink written inside the {debounce_s:g}s quiet window (the editor may still be "
+                                         "saving); anchors left to the plugin's hash search")
     if final is not None:
         after = _resolve_all(new_cm, final)
         report["sidecar"] = str(side_path)
@@ -642,7 +646,7 @@ def current_round(lines: list[str]) -> int:
 
 def reply(note: str | Path, body: str, after_line: int | None = None, kind: str = "answer", rnd: int | None = None,
           author: str | None = None, summary: str | None = None, vault: Path | None = None,
-          now: _dt.datetime | None = None, debounce_s: float = DEFAULT_DEBOUNCE_S, wait_s: float | None = None,
+          now: _dt.datetime | None = None, debounce_s: float | None = None, wait_s: float | None = None,
           footer: bool = True, ctx: Context | None = None, dry_run: bool = False) -> dict:
     """One callout under `after_line` (1-based, the round's PNG numbering). See reply_many for several at once."""
     if after_line is not None and not body.strip():
@@ -656,7 +660,7 @@ def reply(note: str | Path, body: str, after_line: int | None = None, kind: str 
 
 def reply_many(note: str | Path, replies: list[dict], rnd: int | None = None, author: str | None = None,
                summary: str | None = None, vault: Path | None = None, now: _dt.datetime | None = None,
-               debounce_s: float = DEFAULT_DEBOUNCE_S, wait_s: float | None = None, footer: bool = True,
+               debounce_s: float | None = None, wait_s: float | None = None, footer: bool = True,
                ctx: Context | None = None, dry_run: bool = False) -> dict:
     """Insert several callouts in one atomic edit with one anchor rewrite and one check. Each reply is
     {"after_line": N, "body": "...", "kind": "answer"}; N is the round's PNG line number. `dry_run` returns the
@@ -665,6 +669,7 @@ def reply_many(note: str | Path, replies: list[dict], rnd: int | None = None, au
     vault = ctx.vault
     cfg = ctx.config
     wait_s = cfg.wait_s if wait_s is None else wait_s
+    debounce_s = cfg.debounce_s if debounce_s is None else debounce_s
     items = []
     for k, r in enumerate(replies):
         if not isinstance(r, dict):
@@ -746,11 +751,12 @@ _contains = contains_block
 
 
 def approve(note: str | Path, archive_ink: bool = False, msg: str | None = None, by: str = "agent",
-            vault: Path | None = None, now: _dt.datetime | None = None, debounce_s: float = DEFAULT_DEBOUNCE_S,
+            vault: Path | None = None, now: _dt.datetime | None = None, debounce_s: float | None = None,
             wait_s: float | None = None, st: dict | None = None, ctx: Context | None = None) -> dict:
     ctx = ctx or Context(vault)
     vault = ctx.vault
     wait_s = ctx.config.wait_s if wait_s is None else wait_s
+    debounce_s = ctx.config.debounce_s if debounce_s is None else debounce_s
     rel = _note_rel(note, vault)
     info: dict[str, Any] = {}
 

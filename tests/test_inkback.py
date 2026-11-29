@@ -891,6 +891,23 @@ class TestReplyInPlace(LoopCase):
         self.assertIn("sidecar_skipped", res["check"])
         self.assertEqual(res["check"]["after"]["clamped"], 0, "hash search still finds every inked line")
 
+    def test_fresh_ink_skip_names_the_quiet_window_not_a_change(self) -> None:
+        note = self.v.fixture()
+        os.utime(self.ink_path(note), None)
+        res = rl.reply(note, "ok", self.ln(note, LR), vault=self.v.root, wait_s=0)
+        self.assertIn("quiet window", res["check"]["sidecar_skipped"])
+        self.assertNotIn("changed during", res["check"]["sidecar_skipped"])
+
+    def test_reply_uses_the_configured_debounce(self) -> None:
+        note = self.v.fixture()
+        p = self.ink_path(note)
+        (self.v.root / "inkback.toml").write_text("[watch]\ndebounce_s = 0\n")
+        ctx = rl.Context(self.v.root)
+        os.utime(p, None)
+        res = rl.reply(note, "ok", self.ln(note, LR), wait_s=0, ctx=ctx)
+        self.assertTrue(res["check"]["sidecar_rewritten"], res["check"].get("sidecar_skipped"))
+        self.assertEqual(res["check"]["displaced"], 0)
+
     def test_list_item_reply_nests_inside_the_item(self) -> None:
         note = self.v.fixture()
         self.set_mtime(self.ink_path(note), at(-60))
