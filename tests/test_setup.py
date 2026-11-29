@@ -178,3 +178,30 @@ class TestDoctor(VaultCase):
         self.v.write("inkback.toml", '[[hooks]]\ntype = "python"\nentry = "no_such_module_xyz:fn"\n')
         with redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(["--vault", str(self.v.root), "doctor", "--no-render"]), 1)
+
+
+class TestPortability(VaultCase):
+    def fake_exe(self, path: Path) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("")
+        path.chmod(0o755)
+        return path
+
+    def test_chrome_found_in_windows_playwright_cache_and_program_files(self) -> None:
+        local = self.v.tmp / "AppData" / "Local"
+        shell = self.fake_exe(local / "ms-playwright/chromium_headless_shell-1200/chrome-win/chrome-headless-shell.exe")
+        env = {"LOCALAPPDATA": str(local)}
+        with mock.patch.dict(pr.os.environ, env, clear=True), mock.patch.object(pr, "HOME", self.v.tmp / "home"), \
+                mock.patch.object(pr.shutil, "which", return_value=None):
+            self.assertEqual(pr.find_chrome(), str(shell))
+            shell.unlink()
+            edge = self.fake_exe(self.v.tmp / "PF" / "Microsoft/Edge/Application/msedge.exe")
+            pr.os.environ["PROGRAMFILES"] = str(self.v.tmp / "PF")
+            self.assertEqual(pr.find_chrome(), str(edge))
+            self.assertIn("--headless=new", pr._chrome_base(str(edge)))
+
+    def test_state_lock_is_reentrant_across_calls(self) -> None:
+        with rl.state_lock():
+            pass
+        with rl.state_lock():
+            self.assertTrue((pr.state_dir() / "lock").is_file())

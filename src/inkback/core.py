@@ -771,16 +771,29 @@ def find_chrome() -> str | None:
     if env:
         return env
     cands: list[Path] = []
-    for cache in (HOME / ".cache/ms-playwright", HOME / "Library/Caches/ms-playwright"):
+    local = os.environ.get("LOCALAPPDATA")
+    caches = [HOME / ".cache/ms-playwright", HOME / "Library/Caches/ms-playwright"]
+    if os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "0") != "0":
+        caches.insert(0, Path(os.environ["PLAYWRIGHT_BROWSERS_PATH"]).expanduser())
+    if local:
+        caches.append(Path(local) / "ms-playwright")
+    for cache in caches:
         if cache.is_dir():
             cands += sorted(cache.glob("chromium_headless_shell-*/*/chrome-headless-shell"), reverse=True)
+            cands += sorted(cache.glob("chromium_headless_shell-*/*/chrome-headless-shell.exe"), reverse=True)
             cands += sorted(cache.glob("chromium-*/chrome-linux*/chrome"), reverse=True)
             cands += sorted(cache.glob("chromium-*/chrome-mac*/Chromium.app/Contents/MacOS/Chromium"), reverse=True)
-    cands += [Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")]
+            cands += sorted(cache.glob("chromium-*/chrome-win*/chrome.exe"), reverse=True)
+    cands += [Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+              Path("/Applications/Chromium.app/Contents/MacOS/Chromium")]
+    for base in (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"), local):
+        if base:
+            cands += [Path(base) / "Google/Chrome/Application/chrome.exe",
+                      Path(base) / "Microsoft/Edge/Application/msedge.exe"]
     for c in cands:
         if c.is_file() and os.access(c, os.X_OK):
             return str(c)
-    for name in ("chromium", "chromium-browser", "google-chrome"):
+    for name in ("chromium", "chromium-browser", "google-chrome", "google-chrome-stable", "chrome", "msedge"):
         w = shutil.which(name)
         if w:
             return w

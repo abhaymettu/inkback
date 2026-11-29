@@ -23,13 +23,13 @@ from __future__ import annotations
 import contextlib
 import datetime as _dt
 import difflib
-import fcntl
 import hashlib
 import inspect
 import json
 import os
 import re
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Generator
 from pathlib import Path
@@ -120,16 +120,42 @@ def save_state(d: dict) -> None:
     atomic_write(state_file(), json.dumps(d, indent=2, sort_keys=True) + "\n")
 
 
+if sys.platform == "win32":
+    import msvcrt
+
+    def _lock(f: Any) -> None:
+        f.seek(0)
+        while True:
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)  # retries for about 10 s, then raises
+                return
+            except OSError:
+                continue
+
+    def _unlock(f: Any) -> None:
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+else:
+    import fcntl
+
+    def _lock(f: Any) -> None:
+        fcntl.flock(f, fcntl.LOCK_EX)
+
+    def _unlock(f: Any) -> None:
+        fcntl.flock(f, fcntl.LOCK_UN)
+
+
 @contextlib.contextmanager
 def state_lock() -> Generator[None]:
+    """Exclusive lock on $INKBACK_STATE/lock: flock on POSIX, msvcrt byte-range locking on Windows."""
     p = pr.state_dir() / "lock"
     p.parent.mkdir(parents=True, exist_ok=True)
-    with p.open("a") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
+    with p.open("a+") as f:
+        _lock(f)
         try:
             yield
         finally:
-            fcntl.flock(f, fcntl.LOCK_UN)
+            _unlock(f)
 
 
 def log_event(rec: dict) -> None:
