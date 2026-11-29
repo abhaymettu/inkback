@@ -257,6 +257,53 @@ class TestChromeHang(LoopCase):
         self.assertIn("--no-first-run", args)
 
 
+class TestHookConfigEdges(LoopCase):
+    def test_two_hooks_with_one_name_or_target_is_an_error(self) -> None:
+        cases = {
+            "name": '[[hooks]]\nname = "a"\ncommand = "echo 1"\n[[hooks]]\nname = "a"\ncommand = "echo 2"\n',
+            "target": '[[hooks]]\nurl = "https://x.test/h"\nevents = ["ink"]\n'
+                      '[[hooks]]\nurl = "https://x.test/h"\nevents = ["approved"]\n',
+        }
+        for what, text in cases.items():
+            with self.subTest(what):
+                p = self.v.write("inkback.toml", text)
+                with self.assertRaises(cf.ConfigError) as cm:
+                    cf.load(path=p, env={})
+                self.assertIn("hooks[1]", str(cm.exception))
+
+    def test_same_hook_name_in_user_and_project_files_is_an_error(self) -> None:
+        import os
+        user = Path(os.environ["XDG_CONFIG_HOME"]) / "inkback" / "inkback.toml"
+        user.parent.mkdir(parents=True, exist_ok=True)
+        user.write_text('[[hooks]]\nname = "agent"\ncommand = "echo user"\n')
+        p = self.v.write("inkback.toml", '[[hooks]]\nname = "agent"\ncommand = "echo project"\n')
+        with self.assertRaises(cf.ConfigError) as cm:
+            cf.load(path=p, env={})
+        self.assertIn(str(user), str(cm.exception))
+
+    def test_relative_hook_script_in_a_folder_with_spaces_runs(self) -> None:
+        d = self.v.tmp / "my config dir"
+        d.mkdir()
+        out = self.v.tmp / "ran.txt"
+        script = d / "hook.sh"
+        script.write_text(f'#!/bin/sh\necho "$1 $INKBACK_EVENT" > "{out}"\n')
+        script.chmod(0o755)
+        p = d / "inkback.toml"
+        p.write_text('[[hooks]]\nname = "s"\ncommand = "./hook.sh first"\n')
+        c = cf.load(path=p, env={})
+        from inkback.adapters.hooks import HookSet
+        hs = HookSet.from_specs(c.hooks, env={})
+        self.assertTrue(hs(hs.names["s"], {"event": "ink", "id": "x"}))
+        self.assertEqual(out.read_text().strip(), "first ink")
+
+    def test_spec_target_matches_the_adapter_target(self) -> None:
+        from inkback.adapters.hooks import from_spec
+        specs = [cf.HookSpec("shell", command="echo hi"), cf.HookSpec("webhook", url="https://x.test/h"),
+                 cf.HookSpec("file", dir="/tmp/q"), cf.HookSpec("python", entry="pkg.mod:fn"),
+                 cf.HookSpec("python", entry="named-plugin")]
+        for s in specs:
+            self.assertEqual(s.target, from_spec(s, env={}).target)
+
 class TestSdkContextFindsProjectConfig(LoopCase):
     def test_context_reads_the_nearest_project_file_like_the_cli(self) -> None:
         import os

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import tomllib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -47,6 +48,19 @@ class HookSpec:
     entry: str | None = None  # python: "package.module:function" or an `inkback.hooks` entry point name
     timeout_s: float | None = None
     events: tuple[str, ...] = HOOK_EVENTS
+    source: str | None = field(default=None, compare=False)  # "<file>: hooks[i]", for error messages
+
+    @property
+    def target(self) -> str:
+        """The string the hook is keyed, routed and retried under (matches the adapter's `.target`)."""
+        if self.type == "webhook":
+            return self.url or ""
+        if self.type == "file":
+            return f"file:{self.dir}"
+        if self.type == "python":
+            e = self.entry or ""
+            return e if e.startswith(("python:", "plugin:")) else (f"python:{e}" if ":" in e else f"plugin:{e}")
+        return self.command or ""
 
 
 @dataclass(frozen=True)
@@ -253,12 +267,31 @@ def _hook(src: str, i: int, raw: Any, base: Path, warn: list[str]) -> HookSpec:
         raise ConfigError(f"{where}: events can only list {', '.join(HOOK_EVENTS)}, got {', '.join(bad)}")
     command = raw.get("command")
     if t == "shell" and command and (command.startswith("./") or command.startswith("../")):
-        command = str(_path(base, command))  # a script next to the config file
+        head, sep, rest = command.partition(" ")  # a script next to the config file, then its arguments
+        script = str(_path(base, head))
+        quoted = (f'"{script}"' if " " in script else script) if os.name == "nt" else shlex.quote(script)
+        command = quoted + sep + rest
     return HookSpec(
         type=t, name=raw.get("name"), command=command, url=raw.get("url"), secret_env=raw.get("secret_env"),
         headers=dict(headers), dir=str(_path(base, raw["dir"])) if t == "file" else None, entry=raw.get("entry"),
         timeout_s=_num(where, "timeout_s", raw["timeout_s"]) if "timeout_s" in raw else None, events=events,
+        source=where,
     )
+
+
+def _add_hooks(have: tuple[HookSpec, ...], new: list[HookSpec]) -> tuple[HookSpec, ...]:
+    """Hooks accumulate across files; two entries with one name or one target would shadow each other, so that is
+    an error naming both."""
+    out = list(have)
+    for h in new:
+        for o in out:
+            if h.name and h.name == o.name:
+                raise ConfigError(f"{h.source}: hook name {h.name!r} is already used by {o.source}")
+            if h.target == o.target:
+                raise ConfigError(f"{h.source}: hook target {h.target!r} is already configured by {o.source}; "
+                                  "merge the two entries (events takes a list)")
+        out.append(h)
+    return tuple(out)
 
 
 def _frontmatter(src: str, raw: dict, cur: FrontmatterMap) -> FrontmatterMap:
@@ -358,7 +391,7 @@ def parse(data: dict[str, Any], src: str, base: Path, cfg: Config | None = None)
     if "hooks" in data:
         if not isinstance(data["hooks"], list):
             raise ConfigError(f"{src}: hooks must be an array of tables ([[hooks]])")
-        upd["hooks"] = cfg.hooks + tuple(_hook(src, i, h, base, warn) for i, h in enumerate(data["hooks"]))
+        upd["hooks"] = _add_hooks(cfg.hooks, [_hook(src, i, h, base, warn) for i, h in enumerate(data["hooks"])])
     if "routes" in data:
         if not isinstance(data["routes"], list):
             raise ConfigError(f"{src}: routes must be an array of tables ([[routes]])")

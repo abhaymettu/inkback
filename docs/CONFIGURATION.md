@@ -12,7 +12,7 @@ Later layers override earlier ones, key by key:
 4. `INKBACK_*` environment variables
 5. command-line flags (`--vault`, `--editor`, and the per-command flags listed below)
 
-`[[hooks]]` accumulate across files: the project file's hooks run after the user file's. `[[routes]]` from the project file are tried before the user file's. Relative paths in a file resolve against that file's folder. An unknown key is a warning, printed by `inkback config` and `inkback doctor`; a wrong type or an unknown enum value is an error that names the file and the key.
+`[[hooks]]` accumulate across files: the project file's hooks run after the user file's. Two entries with one `name` or one target (command, url, dir or entry), in one file or across files, are an error that names both. `[[routes]]` from the project file are tried before the user file's. Relative paths in a file resolve against that file's folder. An unknown key is a warning, printed by `inkback config` and `inkback doctor`; a wrong type or an unknown enum value is an error that names the file and the key.
 
 ## Keys
 
