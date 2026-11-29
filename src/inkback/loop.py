@@ -43,6 +43,7 @@ from .adapters.registry import get_editor
 
 DEFAULT_DEBOUNCE_S = 15.0
 DEFAULT_WAIT_S = 60.0
+MIN_INTERVAL_S = 0.1  # floor for the watch loop's sleep, so interval_s = 0 polls instead of spinning
 MAX_ATTEMPTS = 40  # an undelivered event is retried each pass (~10 min at 15 s), then dropped and logged
 FOOTER_HEADING = "## Review status"
 APPROVE_TEXT = "Approve and go forward"

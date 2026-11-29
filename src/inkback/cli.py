@@ -390,4 +390,4 @@ def _watch(a: argparse.Namespace, ctx: loop.Context) -> int:
         if a.once:
             return 1 if res["errors"] else 0
         sys.stdout.flush()
-        time.sleep(max(1.0, interval))
+        time.sleep(max(loop.MIN_INTERVAL_S, interval))

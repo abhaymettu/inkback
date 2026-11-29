@@ -206,3 +206,25 @@ class TestTransientSidecar(LoopCase):
         self.watch(40, sent)
         self.assertEqual(self.watch(60, sent)["routed"], [])
         self.assertEqual(len(sent.calls), 1)
+
+
+class TestWatchInterval(LoopCase):
+    def test_sub_second_interval_is_honored(self) -> None:
+        from inkback import cli
+
+        slept: list[float] = []
+        calls = {"n": 0}
+
+        def once(*a: object, **k: object) -> dict:
+            calls["n"] += 1
+            if calls["n"] > 1:
+                raise KeyboardInterrupt
+            return {"off": False, "routed": [], "waiting": [], "approved": [], "retried": 0, "errors": []}
+
+        self.v.fixture()
+        with mock.patch.object(rl, "watch_once", once), mock.patch.object(cli.time, "sleep", slept.append):
+            try:
+                cli.main(["--vault", str(self.v.root), "watch", "--interval", "0.25", "--json"])
+            except KeyboardInterrupt:
+                pass
+        self.assertEqual(slept, [0.25])
