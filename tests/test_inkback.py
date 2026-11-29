@@ -942,6 +942,11 @@ class TestReplyInPlace(LoopCase):
         self.assertEqual(rl.insertion_point(doc, 8), (10, "", True, True), "inside a fence: after the fence")
         self.assertEqual(rl.insertion_point(doc, 10), (12, "", True, False), "quote at the end: after the quote")
         self.assertEqual(rl.insertion_point(["1. a", "   more", "2. b"], 0), (2, "   ", False, False))
+        fenced = ["para", "", "```", "x", "", "y", "```", "after"]
+        self.assertEqual(rl.insertion_point(fenced, 4), (7, "", True, True), "blank line in a fence: after the fence")
+        unclosed = ["para", "```", "x", "", "y"]
+        self.assertEqual(rl.insertion_point(unclosed, 3), (1, "", True, True), "fence never closes: above the fence")
+        self.assertEqual(rl.insertion_point(unclosed, 1), (1, "", True, True), "ink on the open fence: above it")
 
     def test_reply_keeps_crlf_line_endings(self) -> None:
         note = self.v.fixture()

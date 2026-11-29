@@ -633,6 +633,14 @@ def insertion_point(lines: list[str], idx: int) -> tuple[int, str, bool, bool]:
     if fm and idx <= fm[1]:
         idx = fm[1]
     ends = pr.block_ends(lines)
+    for i in range(idx + 1):  # ink inside a fenced block (a blank line in code included) is answered after the fence
+        f = pr.FENCE.match(lines[i])
+        if f and i <= idx <= ends[i]:
+            if ends[i] == i or not pr.js_trim(lines[ends[i]]).startswith(f.group(1)):
+                # The fence never closes, so everything after it renders as code: answer above the fence instead.
+                return i, "", i > 0 and pr.js_trim(lines[i - 1]) != "", True
+            idx = ends[i]
+            break
     t = lines[idx]
     fence_open = any(pr.FENCE.match(lines[i]) and ends[i] >= idx and i < idx for i in range(idx))
     lm = LIST_PREFIX.match(t)
