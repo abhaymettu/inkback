@@ -509,9 +509,10 @@ def sidecar_quiet(path: Path, debounce_s: float, wait_s: float) -> bool:
             return True
         if age >= debounce_s:
             return True
-        if time.time() + 1 > deadline:
+        need = debounce_s - age  # wait only when the quiet point falls inside wait_s
+        if time.time() + need > deadline:
             return False
-        time.sleep(min(1.0, debounce_s - age + 0.05))
+        time.sleep(min(1.0, need + 0.01))
 
 
 def _raw(path: Path) -> bytes | None:
@@ -572,8 +573,9 @@ def edit_note(vault: Path, rel: str, fn: Callable[[list[str]], list[str]], debou
     final = data
     if data is not None and new_data is not None and new_data != data:
         # Compare the stored bytes, not read_ink(): an adapter may derive anchors from the note text just written.
-        unchanged = _raw(side_path) == side_raw if side_raw is not None else ed.read_ink(rel) == side_text
         quiet = sidecar_quiet(side_path, debounce_s, wait_s)
+        # compared after the wait, so ink the editor saved while we waited is never overwritten
+        unchanged = _raw(side_path) == side_raw if side_raw is not None else ed.read_ink(rel) == side_text
         if quiet and unchanged:
             ed.write_ink(rel, json.dumps(new_data, ensure_ascii=False, separators=(",", ":")))
             report["sidecar_rewritten"] = True
