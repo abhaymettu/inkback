@@ -541,3 +541,13 @@ class TestConfigTypes(LoopCase):
         self.assertEqual(cf.load(path=p, env={}).editor_options, {"suffix": ".ink.json"})
         c = cf.load(path=p, env={"INKBACK_EDITOR": "pencil-layer"})
         self.assertEqual((c.editor, c.editor_options), ("pencil-layer", {}))
+
+
+class TestHiddenFolders(LoopCase):
+    def test_ink_inside_dot_folders_is_not_a_candidate(self) -> None:
+        from inkback.adapters.registry import get_editor
+        ed = get_editor(self.v.root, "markdown-sidecar", {})
+        for rel in ("a.md", ".trash/b.md", ".obsidian/c.md"):
+            self.v.write(rel, "# x\n")
+            self.v.write(rel[:-3] + ed.suffix, json.dumps({"strokes": []}))
+        self.assertEqual([c.note for c in ed.list_ink_candidates()], ["a.md"])

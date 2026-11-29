@@ -120,8 +120,9 @@ class FileSidecarAdapter:
         found: dict[str, InkCandidate] = {}
         for pat in self.sidecar_globs:
             for p in root.glob(pat):
-                if not p.is_file() or p.name.startswith(".") or p.name.endswith(".bak"):
-                    continue
+                if not p.is_file() or p.name.endswith(".bak") \
+                        or any(part.startswith(".") for part in p.relative_to(root).parts):
+                    continue  # dot files and dot folders (.trash, .obsidian, sync temp files) are never ink
                 note = self.note_for_sidecar(p)
                 if note is None:
                     continue

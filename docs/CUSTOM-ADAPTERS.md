@@ -35,7 +35,7 @@ Most editors keep one ink file per note. `FileSidecarAdapter` implements every m
 | `sidecar_globs` | no | `("**/*.json",)`, relative to `ink_root()` |
 | `ink_root()` | no | the vault |
 
-Hidden files and `.bak` files are never listed. Constructor keyword arguments arrive from `[editor] options` in `inkback.toml` and are kept in `self.options`.
+Hidden files, anything under a dot folder (`.trash`, `.obsidian`, sync temp folders) and `.bak` files are never listed. Constructor keyword arguments arrive from `[editor] options` in `inkback.toml` and are kept in `self.options`.
 
 The built-in `markdown-sidecar` adapter is the minimal case: about 40 lines, mapping `plans/week-3.md` to `plans/week-3.ink.json`.
 
