@@ -9,9 +9,11 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from test_inkback import LR, RISK, LoopCase, Sent, at
+from test_inkback import FIX_INK, FIX_MD, LR, RISK, LoopCase, Sent, at
 
+import inkback.core as pr
 import inkback.loop as rl
+from inkback import config as cf
 
 
 class TestInkDuringQuietWait(LoopCase):
@@ -90,6 +92,30 @@ class TestReplyToEarlierRound(LoopCase):
         self.assertGreater(at_line, lines.index(RISK) + 1, "the reply sits below the line it answers")
 
 
+class TestNoteExtension(LoopCase):
+    def test_markdown_sidecar_with_custom_note_ext_routes_queues_and_approves(self) -> None:
+        note = "specs/plan.qmd"
+        self.v.write(note, FIX_MD.read_text())
+        self.v.write("specs/plan.ink.json", FIX_INK.read_text())
+        ctx = rl.Context(self.v.root, cf.Config(editor="markdown-sidecar", editor_options={"note_ext": ".qmd"}))
+        side = self.v.root / "specs/plan.ink.json"
+        self.set_mtime(side, at(-60))
+        q = pr.queue(note, None, self.v.root, note_exts=(".md", ".qmd"))
+        self.assertIn("[[specs/plan.qmd|plan]]", (self.v.root / q["queue"]).read_text())
+        self.assertEqual(rl.queued_notes(self.v.root), [note])
+        sent = Sent()
+        rl.watch_once(now=at(0), sender=sent, renderer=lambda *a, **k: {}, targets=["x"], ctx=ctx)
+        res = rl.watch_once(now=at(20), sender=sent, renderer=lambda *a, **k: {}, targets=["x"], ctx=ctx)
+        self.assertEqual([r["note"] for r in res["routed"]], [note])
+        ap = rl.approve(note, ctx=ctx, wait_s=0)
+        self.assertTrue(ap["queue_ticked"])
+
+    def test_queue_still_rejects_a_non_note(self) -> None:
+        self.v.write("specs/data.csv", "a,b\n")
+        with self.assertRaises(pr.ReviewError):
+            pr.queue("specs/data.csv", None, self.v.root)
+
+
 class TestQuietWait(LoopCase):
     def test_waits_for_a_quiet_point_inside_wait_s(self) -> None:
         side = self.v.write("fresh.json", "{}")
@@ -98,6 +124,22 @@ class TestQuietWait(LoopCase):
         self.assertGreaterEqual(time.time() - t0, 0.2)
         self.v.write("fresh.json", "{}")
         self.assertFalse(rl.sidecar_quiet(side, 5, 0.5), "a quiet point past wait_s fails at once")
+
+
+class TestQueueUsesConfiguredEditor(LoopCase):
+    def test_queue_keeps_markdown_sidecar_ink_anchored(self) -> None:
+        note = "plain.md"
+        self.v.write(note, f"# Plan\n\npara one\n\n{RISK}\n")
+        ink = json.loads(FIX_INK.read_text())
+        ink["strokes"] = [{"id": "s1", "tool": "pen", "color": "#0072B2", "size": 2, "style": "ball",
+                           "anchor": {"line": 4, "hash": pr.hash_line(RISK)}, "xy": [100, 10, 30, 0]}]
+        side = self.v.write("plain.ink.json", json.dumps(ink))
+        self.set_mtime(side, at(-60))
+        ctx = rl.Context(self.v.root, cf.Config(editor="markdown-sidecar"))
+        pr.queue(note, None, self.v.root, editor=ctx.editor)
+        lines = pr.split_lines((self.v.root / note).read_text())
+        self.assertEqual(lines[0], "---")
+        self.assertEqual(json.loads(side.read_text())["strokes"][0]["anchor"]["line"], lines.index(RISK))
 
 
 class TestStateFollowsFrontmatter(LoopCase):

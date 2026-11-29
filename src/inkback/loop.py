@@ -165,6 +165,12 @@ def log_event(rec: dict) -> None:
         f.write(json.dumps({"ts": now_local().isoformat(timespec="seconds"), **rec}, ensure_ascii=False) + "\n")
 
 
+def note_ext(editor: Any) -> str:
+    """The note file extension an editor works on (`note_ext` on the adapter, else `.md`)."""
+    ext = getattr(editor, "note_ext", ".md")
+    return ext if isinstance(ext, str) and ext else ".md"
+
+
 def note_key(rel: str) -> str:
     return f"{pr.slugify(rel)}-{hashlib.sha1(rel.encode('utf-8')).hexdigest()[:6]}"
 
@@ -867,7 +873,7 @@ def approve(note: str | Path, archive_ink: bool = False, msg: str | None = None,
         return ctx.editor.approve_document(lines, entry, ctx.config.approve_text)
 
     rep = edit_note(vault, rel, fn, debounce_s, wait_s, ctx.editor, fmap=ctx.config.frontmatter)
-    queue_ticked = tick_queue_entry(vault, rel, now)
+    queue_ticked = tick_queue_entry(vault, rel, now, ctx.editor)
     if st is None:
         with state_lock():
             st = load_state()
@@ -896,11 +902,11 @@ def _approve_state(ctx: Context, rel: str, rnd: int, archive_ink: bool, by: str,
     return archived
 
 
-def tick_queue_entry(vault: Path, rel: str, now: _dt.datetime | None = None) -> bool:
+def tick_queue_entry(vault: Path, rel: str, now: _dt.datetime | None = None, editor: EditorAdapter | None = None) -> bool:
     qrel = f"{pr.REVIEW_DIR}/{pr.QUEUE_NOTE}"
     if not (vault / qrel).is_file():
         return False
-    target = rel[:-3]
+    target = pr.link_target(rel)
     hit = {"done": False}
 
     def fn(lines: list[str]) -> list[str]:
@@ -912,7 +918,7 @@ def tick_queue_entry(vault: Path, rel: str, now: _dt.datetime | None = None) -> 
                 break
         return out
 
-    edit_note(vault, qrel, fn, wait_s=0)
+    edit_note(vault, qrel, fn, wait_s=0, editor=editor)
     return hit["done"]
 
 
@@ -924,7 +930,8 @@ def queued_notes(vault: Path) -> list[str]:
     for t in qp.read_text(encoding="utf-8").splitlines():
         m = re.match(r"^- \[ \] \[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]", t)
         if m:
-            out.append(m.group(1) + ".md")
+            target = m.group(1)
+            out.append(target if not (vault / f"{target}.md").is_file() and (vault / target).is_file() else f"{target}.md")
     return out
 
 
@@ -1256,7 +1263,7 @@ def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debou
                 e.pop("pending_fp", None)
                 e.pop("pending_since", None)
                 continue
-            if not (vault / rel).is_file() or not rel.endswith(".md"):
+            if not (vault / rel).is_file() or not rel.endswith(note_ext(ctx.editor)):
                 if e.get("orphan_fp") != fp:
                     e["orphan_fp"] = fp
                     log_event({"event": "orphan", "sidecar": side})
@@ -1299,7 +1306,10 @@ def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debou
             p = vault / rel
             if not p.is_file():
                 continue
-            lines, _, _ = split_note(p.read_text(encoding="utf-8", errors="replace"))
+            try:
+                lines, _, _ = split_note(ctx.editor.read_document(rel))
+            except (OSError, UnicodeDecodeError):
+                continue
             if fm_review(lines, cfg.frontmatter).get("review_status") != "answered" \
                     or checkbox_state(lines, cfg.approve_text) is not True:
                 continue

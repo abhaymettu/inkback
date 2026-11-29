@@ -211,7 +211,8 @@ def _run(a: argparse.Namespace, ctx: loop.Context) -> int:
                 print(f"  {state:10} {t}")
         return 1 if res["failed"] else 0
     if a.cmd == "queue":
-        res = core.queue(a.note, a.title, vault, owner=a.owner, fmap=ctx.config.frontmatter)
+        res = core.queue(a.note, a.title, vault, owner=a.owner, fmap=ctx.config.frontmatter,
+                         note_exts=tuple(sorted({".md", loop.note_ext(ctx.editor)})), editor=ctx.editor)
         print(f"{'queued' if res['added'] else 'already queued'}: {res['note']}"
               f"{' (copied in)' if res['copied'] else ''} -> {res['queue']}")
     elif a.cmd == "resolve":

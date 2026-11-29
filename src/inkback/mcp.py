@@ -287,6 +287,8 @@ class Server:
 
     def t_queue(self, a: dict) -> dict:
         return self.result(core.queue(a["note"], a.get("title"), self.ctx.vault, owner=a.get("owner"),
+                                      note_exts=tuple(sorted({".md", loop.note_ext(self.ctx.editor)})),
+                                      editor=self.ctx.editor,
                                       fmap=self.ctx.config.frontmatter))
 
     def t_render(self, a: dict) -> dict:

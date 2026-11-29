@@ -1744,8 +1744,15 @@ Plans waiting for Apple Pencil review. Open one, mark it up with Pencil Layer, a
 """
 
 
+def link_target(rel: str) -> str:
+    """The wikilink target for a vault-relative note: `.md` drops its extension, any other file keeps it."""
+    return rel[:-3] if rel.endswith(".md") else rel
+
+
 def queue(note: str | Path, title: str | None = None, vault: Path | None = None, now: _dt.datetime | None = None,
-          owner: str | None = None, fmap: Any = None) -> dict:
+          owner: str | None = None, fmap: Any = None, note_exts: tuple[str, ...] = (".md",), editor: Any = None) -> dict:
+    """Stamp review frontmatter on a note and list it on the review queue. Pass the configured `editor` so an
+    already-inked note keeps its anchors through the stamp."""
     vault = vault or vault_root()
     src = Path(note).expanduser()
     review = vault / REVIEW_DIR
@@ -1764,17 +1771,17 @@ def queue(note: str | Path, title: str | None = None, vault: Path | None = None,
             shutil.copyfile(src, dest)
         rel = dest.relative_to(vault).as_posix()
         copied = True
-    if not rel.endswith(".md"):
-        raise ReviewError(f"{rel} is not a Markdown note")
-    stamp_review_frontmatter(vault, rel, owner, fmap)
+    if not rel.endswith(tuple(note_exts)):
+        raise ReviewError(f"{rel} is not a note ({', '.join(note_exts)})")
+    stamp_review_frontmatter(vault, rel, owner, fmap, editor)
     qp = review / QUEUE_NOTE
     text = qp.read_text(encoding="utf-8") if qp.is_file() else QUEUE_HEADER
-    link_target = rel[:-3]
+    target = link_target(rel)
     label = title or Path(rel).stem
-    if f"[[{link_target}|" in text or f"[[{link_target}]]" in text:
+    if f"[[{target}|" in text or f"[[{target}]]" in text:
         return {"note": rel, "queue": qp.relative_to(vault).as_posix(), "copied": copied, "added": False}
     stamp = (now or _dt.datetime.now()).strftime("%Y-%m-%d %H:%M")
-    entry = f"- [ ] [[{link_target}|{label}]] (queued {stamp})\n"
+    entry = f"- [ ] [[{target}|{label}]] (queued {stamp})\n"
     marker = "## Waiting\n"
     if marker not in text:
         text = text.rstrip("\n") + "\n\n" + marker
@@ -1800,7 +1807,7 @@ def _without_review_keys(text: str, fmap: Any = None) -> str:
     return rl.join_note(out, nl, trailing)
 
 
-def stamp_review_frontmatter(vault: Path, rel: str, owner: str | None, fmap: Any = None) -> dict:
+def stamp_review_frontmatter(vault: Path, rel: str, owner: str | None, fmap: Any = None, editor: Any = None) -> dict:
     """review_status / review_round / review_owner; an existing round and a live status are kept."""
     from . import loop as rl
 
@@ -1814,4 +1821,4 @@ def stamp_review_frontmatter(vault: Path, rel: str, owner: str | None, fmap: Any
             upd["review_round"] = 0
         return rl.fm_set(lines, upd)
 
-    return rl.edit_note(vault, rel, fn, wait_s=0, fmap=fmap)
+    return rl.edit_note(vault, rel, fn, wait_s=0, fmap=fmap, editor=editor)

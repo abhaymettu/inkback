@@ -37,7 +37,7 @@ options = { suffix = ".ink.json", note_ext = ".md" }
 |---|---|---|---|
 | `pencil-layer` | `ink_folder` | the plugin's `inkFolder` setting, else `Attachments/Ink` | folder holding `<note path>.json` sidecars |
 | `markdown-sidecar` | `suffix` | `".ink.json"` | sidecar file name suffix, placed beside the note |
-| `markdown-sidecar` | `note_ext` | `".md"` | note extension replaced by `suffix` |
+| `markdown-sidecar` | `note_ext` | `".md"` | note extension replaced by `suffix`; `watch`, `queue` and `approve` accept notes with this extension (queue links keep a non-`.md` extension) |
 
 ### `[watch]`
 
