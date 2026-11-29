@@ -335,7 +335,7 @@ class ExampleAdapterTest(LoopCase):
         ctx.editor.write_ink(NOTE, FIX_INK.read_text())
         side = self.v.root / "specs/qwen3-8b-sft-r4.strokes.json"
         own = json.loads(side.read_text())
-        self.assertEqual(set(own), {"width", "strokes"})
+        self.assertEqual(set(own), {"width", "marks"})
         self.assertNotIn("hash", json.dumps(own))
         self.assertEqual([c.note for c in ctx.editor.list_ink_candidates()], [NOTE])
         os.utime(side, (at(-60).timestamp(), at(-60).timestamp()))
@@ -343,16 +343,19 @@ class ExampleAdapterTest(LoopCase):
         rl.watch_once(now=at(0), sender=sent, renderer=fake_renderer, targets=[HOOK], ctx=ctx)
         res = rl.watch_once(now=at(20), sender=sent, renderer=fake_renderer, targets=[HOOK], ctx=ctx)
         self.assertEqual(len(res["routed"]), 1, res)
+        self.assertEqual(sent.calls[0][1]["strokes"], 60)
+        rows = pr.scan(self.v.root, ctx.editor)
+        self.assertEqual([(r["note"], r["strokes"], r["malformed"]) for r in rows], [(NOTE, 60, False)])
         lines = (self.v.root / NOTE).read_text().split("\n")
         target = lines.index(LR)
-        below = [s["line"] for s in own["strokes"] if s["line"] > target]
+        below = [s["line"] for s in own["marks"] if s["line"] > target]
         rep = rl.reply(NOTE, "2e-5 is fine for r=32.", target + 1, ctx=ctx, wait_s=0)
         self.assertEqual(rep["check"]["displaced"], 0)
         self.assertEqual(rep["check"]["after"]["exact"], rep["check"]["anchors"])
-        moved = [s["line"] for s in json.loads(side.read_text())["strokes"] if s["line"] > target]
+        moved = [s["line"] for s in json.loads(side.read_text())["marks"] if s["line"] > target]
         self.assertEqual(len(moved), len(below))
         self.assertTrue(all(m > b for m, b in zip(sorted(moved), sorted(below), strict=True)))
         new_lines = (self.v.root / NOTE).read_text().split("\n")
-        words = {s["id"]: lines[s["line"]] for s in own["strokes"]}
-        for s in json.loads(side.read_text())["strokes"]:
+        words = {s["id"]: lines[s["line"]] for s in own["marks"]}
+        for s in json.loads(side.read_text())["marks"]:
             self.assertEqual(new_lines[s["line"]], words[s["id"]], s["id"])

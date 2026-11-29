@@ -2,8 +2,8 @@
 
 The imaginary editor keeps `<note stem>.strokes.json` beside each Markdown note:
 
-    {"width": 700, "strokes": [{"line": 8, "color": "#0072B2", "width": 2.5, "highlight": false,
-                                "points": [[93.5, 1.5], [90.1, 0.9]]}]}
+    {"width": 700, "marks": [{"line": 8, "color": "#0072B2", "width": 2.5, "highlight": false,
+                              "path": [[93.5, 1.5], [90.1, 0.9]]}]}
 
 `line` is 0-based; points are px, x from the text's left edge, y from the top of that line. The editor stores no
 line hash, so `read_ink` computes one from the current note text, and `write_ink` drops it again. Everything else
@@ -65,7 +65,7 @@ class LineStrokesAdapter(FileSidecarAdapter):
         src = json.loads(raw)
         lines = self.read_document(note).split("\n")
         strokes = []
-        for i, s in enumerate(src.get("strokes", [])):
+        for i, s in enumerate(src.get("marks", [])):
             line = int(s["line"])
             text = lines[line] if 0 <= line < len(lines) else ""
             strokes.append({
@@ -74,15 +74,15 @@ class LineStrokesAdapter(FileSidecarAdapter):
                 "color": s.get("color", "ink"),
                 "size": float(s.get("width", 12 if s.get("highlight") else 1.6)),
                 "anchor": {"line": line, "hash": hash_line(text)},
-                "xy": _encode(s["points"]),
+                "xy": _encode(s["path"]),
             })
         return json.dumps({"version": 2, "contentWidth": src.get("width", 700), "strokes": strokes})
 
     def write_ink(self, note: str, text: str) -> None:
         data: dict[str, Any] = json.loads(text)
-        out = {"width": data.get("contentWidth", 700), "strokes": [
+        out = {"width": data.get("contentWidth", 700), "marks": [
             {"id": s["id"], "line": s["anchor"]["line"], "color": s.get("color", "ink"), "width": s.get("size"),
-             "highlight": s.get("tool") == "highlighter", "points": _decode(s.get("xy", []))}
+             "highlight": s.get("tool") == "highlighter", "path": _decode(s.get("xy", []))}
             for s in data.get("strokes", [])
         ]}
         super().write_ink(note, json.dumps(out, indent=1) + "\n")

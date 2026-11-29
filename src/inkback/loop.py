@@ -872,6 +872,16 @@ def deliver(event: dict, targets: list[str], sender: Sender, st: dict) -> list[s
     return done
 
 
+def read_ink_text(editor: EditorAdapter, note: str, sidecar: Path) -> str:
+    """The note's ink as Pencil Layer v2 text through the adapter, falling back to the raw file when the adapter
+    cannot convert it (a missing note, a half-written file); the raw text then reads as malformed or as no ink."""
+    try:
+        text = editor.read_ink(note)
+    except (OSError, ValueError, KeyError, TypeError, IndexError):
+        text = None
+    return text if text is not None else sidecar.read_text(encoding="utf-8", errors="replace")
+
+
 def ink_fingerprint(text: str) -> str | None:
     """sha256 of the ink without its line numbers (anchor.line, char.line, text.endLine, after.line) and
     contentWidth, so anchor rewrites by this module or the plugin never count as new ink (None: not ink JSON)."""
@@ -1103,7 +1113,7 @@ def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debou
             statkey = [sto.st_size, sto.st_mtime_ns]
             if e.get("stat") == statkey and not e.get("pending_fp"):
                 continue
-            text = p.read_text(encoding="utf-8", errors="replace")
+            text = read_ink_text(ctx.editor, rel, p)
             fp = ink_fingerprint(text)
             e["stat"] = statkey
             if fp is None or fp == e.get("routed_fp"):

@@ -1667,6 +1667,8 @@ def _sha(path: Path) -> str:
 
 def scan(vault: Path | None = None, editor: Any = None) -> list[dict]:
     vault = vault or vault_root()
+    from .loop import read_ink_text
+
     editor = editor or default_editor(vault)
     seen = load_seen()
     rows = []
@@ -1675,7 +1677,7 @@ def scan(vault: Path | None = None, editor: Any = None) -> list[dict]:
         sha = _sha(p)
         prev = seen.get(side)
         status = "new" if prev is None else ("modified" if prev.get("sha256") != sha else "seen")
-        ink = parse_ink(p.read_text(encoding="utf-8", errors="replace"))
+        ink = parse_ink(read_ink_text(editor, note, p))
         rows.append({
             "note": note,
             "sidecar": side,
