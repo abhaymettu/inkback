@@ -929,6 +929,16 @@ class TestReplyInPlace(LoopCase):
         self.assertEqual(rl.insertion_point(doc, 10), (12, "", True, False), "quote at the end: after the quote")
         self.assertEqual(rl.insertion_point(["1. a", "   more", "2. b"], 0), (2, "   ", False, False))
 
+    def test_reply_keeps_crlf_line_endings(self) -> None:
+        note = self.v.fixture()
+        p = self.v.root / note
+        p.write_bytes(p.read_bytes().replace(b"\n", b"\r\n"))
+        res = rl.reply(note, "Dedupe first.", self.ln(note), vault=self.v.root, wait_s=0)
+        raw = p.read_bytes()
+        self.assertIn(b"Dedupe first.\r\n", raw)
+        self.assertNotIn(b"\n", raw.replace(b"\r\n", b""), "every line ending is still CRLF")
+        self.assertEqual(res["check"]["displaced"], 0)
+
     def test_reply_is_idempotent_and_validates(self) -> None:
         note = self.v.fixture()
         rl.reply(note, "same", self.ln(note), vault=self.v.root, wait_s=0)

@@ -48,7 +48,9 @@ class EditorAdapter(Protocol):
         """Every ink file this editor has written under the vault, in a stable order."""
         ...
 
-    def read_document(self, note: str) -> str: ...
+    def read_document(self, note: str) -> str:
+        """The note's text exactly as stored, line endings included (CRLF notes stay CRLF)."""
+        ...
 
     def write_document(self, note: str, text: str) -> None: ...
 
@@ -128,7 +130,8 @@ class FileSidecarAdapter:
         return [found[k] for k in sorted(found)]
 
     def read_document(self, note: str) -> str:
-        return (self.vault / note).read_text(encoding="utf-8")
+        # bytes, not read_text(): universal-newline decoding would turn a CRLF note into LF on the next write
+        return (self.vault / note).read_bytes().decode("utf-8")
 
     def write_document(self, note: str, text: str) -> None:
         from ..loop import atomic_write

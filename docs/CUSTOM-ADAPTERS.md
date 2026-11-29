@@ -15,7 +15,7 @@ The engine (rounds, debounce, rendering, re-anchoring, hooks, retries) reads and
 | `resolve_sidecar(note) -> Path` | where the ink for a vault-relative note lives; it may not exist yet |
 | `note_for_sidecar(sidecar) -> str \| None` | the note an ink file belongs to, or `None` when the file is not this editor's |
 | `list_ink_candidates() -> list[InkCandidate]` | every ink file under the vault, in a stable order; `InkCandidate(note, sidecar, key)` with `key` a stable vault-relative id |
-| `read_document(note) -> str` | note text |
+| `read_document(note) -> str` | note text exactly as stored, line endings included (read bytes and decode; `read_text` turns CRLF into LF) |
 | `write_document(note, text)` | write the note; must be atomic |
 | `read_ink(note) -> str \| None` | the note's ink as Pencil Layer v2 JSON text, or `None` |
 | `write_ink(note, text)` | store v2 JSON text, converting to the editor's format if needed; must be atomic |
