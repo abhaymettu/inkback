@@ -431,6 +431,13 @@ def sidecar_quiet(path: Path, debounce_s: float, wait_s: float) -> bool:
         time.sleep(min(1.0, debounce_s - age + 0.05))
 
 
+def _raw(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
 def edit_note(vault: Path, rel: str, fn: Callable[[list[str]], list[str]], debounce_s: float = DEFAULT_DEBOUNCE_S,
               wait_s: float = DEFAULT_WAIT_S, editor: EditorAdapter | None = None, dry_run: bool = False) -> dict:
     """Apply fn to the note's lines, write atomically, keep the ink anchored. Returns the anchor self-check.
@@ -443,6 +450,7 @@ def edit_note(vault: Path, rel: str, fn: Callable[[list[str]], list[str]], debou
     report: dict[str, Any] = {"note": rel, "changed": new_text != old_text, "sidecar": None, "anchors": 0,
                               "before": {}, "after": {}, "displaced": 0, "sidecar_rewritten": False}
     side_path = ed.resolve_sidecar(rel)
+    side_raw = _raw(side_path)
     side_text = ed.read_ink(rel)
     data = None
     if side_text is not None:
@@ -478,7 +486,9 @@ def edit_note(vault: Path, rel: str, fn: Callable[[list[str]], list[str]], debou
     ed.write_document(rel, new_text)
     final = data
     if data is not None and new_data is not None and new_data != data:
-        if sidecar_quiet(side_path, debounce_s, wait_s) and ed.read_ink(rel) == side_text:
+        # Compare the stored bytes, not read_ink(): an adapter may derive anchors from the note text just written.
+        unchanged = _raw(side_path) == side_raw if side_raw is not None else ed.read_ink(rel) == side_text
+        if sidecar_quiet(side_path, debounce_s, wait_s) and unchanged:
             ed.write_ink(rel, json.dumps(new_data, ensure_ascii=False, separators=(",", ":")))
             report["sidecar_rewritten"] = True
             if side_path.is_file():

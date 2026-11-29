@@ -319,3 +319,40 @@ class TestSDK(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ExampleAdapterTest(LoopCase):
+    """examples/adapters/line_strokes.py: an editor with its own ink format runs the whole loop."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "examples" / "adapters"))
+        self.addCleanup(sys.path.remove, sys.path[0])
+
+    def test_converted_format_round_trips_through_a_reply(self) -> None:
+        self.v.write(NOTE, FIX_MD.read_text())
+        ctx = rl.Context(self.v.root, cf.Config(editor="line_strokes:LineStrokesAdapter"))
+        ctx.editor.write_ink(NOTE, FIX_INK.read_text())
+        side = self.v.root / "specs/qwen3-8b-sft-r4.strokes.json"
+        own = json.loads(side.read_text())
+        self.assertEqual(set(own), {"width", "strokes"})
+        self.assertNotIn("hash", json.dumps(own))
+        self.assertEqual([c.note for c in ctx.editor.list_ink_candidates()], [NOTE])
+        os.utime(side, (at(-60).timestamp(), at(-60).timestamp()))
+        sent = Sent()
+        rl.watch_once(now=at(0), sender=sent, renderer=fake_renderer, targets=[HOOK], ctx=ctx)
+        res = rl.watch_once(now=at(20), sender=sent, renderer=fake_renderer, targets=[HOOK], ctx=ctx)
+        self.assertEqual(len(res["routed"]), 1, res)
+        lines = (self.v.root / NOTE).read_text().split("\n")
+        target = lines.index(LR)
+        below = [s["line"] for s in own["strokes"] if s["line"] > target]
+        rep = rl.reply(NOTE, "2e-5 is fine for r=32.", target + 1, ctx=ctx, wait_s=0)
+        self.assertEqual(rep["check"]["displaced"], 0)
+        self.assertEqual(rep["check"]["after"]["exact"], rep["check"]["anchors"])
+        moved = [s["line"] for s in json.loads(side.read_text())["strokes"] if s["line"] > target]
+        self.assertEqual(len(moved), len(below))
+        self.assertTrue(all(m > b for m, b in zip(sorted(moved), sorted(below), strict=True)))
+        new_lines = (self.v.root / NOTE).read_text().split("\n")
+        words = {s["id"]: lines[s["line"]] for s in own["strokes"]}
+        for s in json.loads(side.read_text())["strokes"]:
+            self.assertEqual(new_lines[s["line"]], words[s["id"]], s["id"])
