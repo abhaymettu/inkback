@@ -91,7 +91,8 @@ class TestMCPServer(LoopCase):
         self.assertIn("tools", res["capabilities"])
         names = [t["name"] for t in self.m.call("tools/list")["result"]["tools"]]
         self.assertEqual(names, ["inkback_status", "inkback_pending", "inkback_queue", "inkback_render",
-                                 "inkback_read_round", "inkback_reply", "inkback_approve", "inkback_watch_once"])
+                                 "inkback_read_round", "inkback_reply", "inkback_approve", "inkback_inspect", "inkback_replay",
+                                 "inkback_watch_once"])
         self.assertEqual(self.m.call("ping")["result"], {})
         unknown = self.m.call("initialize", {"protocolVersion": "1999-01-01"})["result"]["protocolVersion"]
         self.assertEqual(unknown, "2025-11-25")

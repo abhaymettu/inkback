@@ -28,6 +28,7 @@ inkback is a loop with three boundaries: an editor adapter on one side, delivery
 | `adapters/hooks.py` | shell, webhook (HMAC), file-drop and Python hooks; target strings for the outbox |
 | `adapters/registry.py` | editor lookup: built-ins, `package.module:Class`, `inkback.editors` entry points |
 | `config.py` | layered `inkback.toml` (`docs/CONFIGURATION.md`) |
+| `rounds.py` | rounds on disk, `inspect` (read-only diagnosis of one note) and `replay` (re-send a stored event) |
 | `mcp.py` | stdio MCP server (`docs/MCP.md`) |
 | `scaffold.py`, `doctor.py`, `service.py` | `init`, `doctor`, `service` |
 | `cli.py` | argument parsing; most commands also take `--json` |

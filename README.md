@@ -54,6 +54,8 @@ inkback is meant to be wired into whatever already runs your agents. Point your 
 | `inkback reply <note> --round N --after-line L --body TEXT` | one callout under line L, every stroke kept on its words; `--batch-json` for several, `--dry-run` for the diff |
 | `inkback approve <note> [--archive-ink]` | ticks Approve and sets `review_status: approved` |
 | `inkback pending`, `status`, `resolve <note>` | new ink, tracked rounds and undelivered events, a note's ink file |
+| `inkback inspect <note>` | one note's ink health, anchor check, rounds, outbox and hooks; exit 1 when it lists a problem |
+| `inkback replay <note> [--round N] [--on-ink CMD]` | sends a stored round to hooks again, for testing an integration without a tablet |
 | `inkback mcp` | MCP server on stdio |
 | `inkback config` | effective settings and the files they came from |
 | `inkback service --kind systemd\|launchd` | a unit that keeps `inkback watch` running |

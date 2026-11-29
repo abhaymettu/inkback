@@ -21,6 +21,8 @@
 | `inkback_read_round` | `note`, `round`, `images` | the round's event, anchored index and page images; latest round when `round` is omitted |
 | `inkback_reply` | `note`, `after_line` + `body` + `kind`, or `replies`; `round`, `author`, `summary`, `dry_run` | inserts callouts and re-anchors the ink in one atomic write; `dry_run` returns the diff and writes nothing |
 | `inkback_approve` | `note`, `archive_ink`, `message`, `by` | ticks Approve, sets `review_status: approved`, ticks the queue entry, optionally archives the ink |
+| `inkback_inspect` | `note` | one note's state, read-only: frontmatter, owner and route, ink health and stroke count, anchor check, rounds on disk, outbox entries, hooks, `problems` and `notes` |
+| `inkback_replay` | `note`, `round`, `dry_run` | sends a stored round's `event.json` to the configured hooks again with `"replay": true`; state and outbox unchanged |
 | `inkback_watch_once` | `dry_run` | one watcher pass; reports what routed |
 
 `note` accepts a vault-relative path, an absolute path, or a path relative to the server's working directory. `after_line` is the 1-based number from the page gutter of the round; with `round` set, numbers are mapped past callouts inserted earlier in the same round. `kind` is `answer`, `proposal`, `question` or `note`. `replies` is an array of `{after_line, body, kind}`.

@@ -18,7 +18,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import IO, Any
 
-from . import __version__, core, loop
+from . import __version__, core, loop, rounds
 
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
@@ -99,6 +99,19 @@ TOOLS: list[dict[str, Any]] = [
          "note": _note_prop(), "archive_ink": {"type": "boolean", "default": False},
          "message": {"type": "string"}, "by": {"type": "string", "default": "agent"}}, "required": ["note"]},
      "annotations": {"destructiveHint": False}},
+    {"name": "inkback_inspect", "title": "Inspect a note",
+     "description": "One note's whole review state, read-only: frontmatter, owner and route, ink file health and "
+                    "stroke count, anchor check (exact, moved, clamped), rounds on disk, undelivered events, the hooks "
+                    "its rounds go to, and a list of problems.",
+     "inputSchema": {"type": "object", "properties": {"note": _note_prop()}, "required": ["note"]},
+     "annotations": {"readOnlyHint": True}},
+    {"name": "inkback_replay", "title": "Replay a round to hooks",
+     "description": "Send a stored round's event.json to the configured hooks again, with replay: true, to test an "
+                    "integration without new ink. State and the outbox are not changed.",
+     "inputSchema": {"type": "object", "properties": {
+         "note": _note_prop(), "round": {"type": "integer", "minimum": 1},
+         "dry_run": {"type": "boolean", "default": False, "description": "list the targets, send nothing"}},
+         "required": ["note"]}},
     {"name": "inkback_watch_once", "title": "Run one watcher pass",
      "description": "Turn settled ink into rounds now (what `inkback watch --once` does) and report what routed.",
      "inputSchema": {"type": "object", "properties": {"dry_run": {"type": "boolean", "default": False}}}},
@@ -135,22 +148,10 @@ def _image_blocks(paths: list[str]) -> list[dict]:
 
 def round_info(ctx: loop.Context, note: str, rnd: int | None = None) -> dict:
     """The event and anchored index of a note's round (latest when rnd is None)."""
-    rel = core.note_vault_path(note, ctx.vault) if (ctx.vault / note).exists() or Path(note).exists() else note
-    base = core.state_dir() / "rounds" / loop.note_key(rel)
-    if rnd is None:
-        rounds = sorted((int(p.name[1:]) for p in base.glob("r*") if p.name[1:].isdigit()), reverse=True)
-        if not rounds:
-            raise RpcError(RESOURCE_NOT_FOUND, f"no rounds yet for {rel}")
-        rnd = rounds[0]
-    rd = base / f"r{rnd}"
-    ev_path = rd / "event.json"
-    if not ev_path.is_file():
-        raise RpcError(RESOURCE_NOT_FOUND, f"no round r{rnd} for {rel}")
-    event = json.loads(ev_path.read_text(encoding="utf-8"))
-    anchored = None
-    if event.get("anchored") and Path(event["anchored"]).is_file():
-        anchored = json.loads(Path(event["anchored"]).read_text(encoding="utf-8"))
-    return {"note": rel, "round": rnd, "round_dir": str(rd), "event": event, "anchored": anchored}
+    try:
+        return rounds.load_round(ctx, note, rnd)
+    except LookupError as e:
+        raise RpcError(RESOURCE_NOT_FOUND, str(e)) from None
 
 
 class Server:
@@ -163,6 +164,7 @@ class Server:
             "inkback_status": self.t_status, "inkback_pending": self.t_pending, "inkback_queue": self.t_queue,
             "inkback_render": self.t_render, "inkback_read_round": self.t_read_round, "inkback_reply": self.t_reply,
             "inkback_approve": self.t_approve, "inkback_watch_once": self.t_watch_once,
+            "inkback_inspect": self.t_inspect, "inkback_replay": self.t_replay,
         }
 
     # -- transport --------------------------------------------------------------------------------
@@ -314,6 +316,12 @@ class Server:
     def t_approve(self, a: dict) -> dict:
         return self.result(loop.approve(a["note"], bool(a.get("archive_ink")), a.get("message"), a.get("by") or "agent",
                                         ctx=self.ctx))
+
+    def t_inspect(self, a: dict) -> dict:
+        return self.result(rounds.inspect(a["note"], self.ctx))
+
+    def t_replay(self, a: dict) -> dict:
+        return self.result(rounds.replay(a["note"], a.get("round"), self.ctx, dry_run=bool(a.get("dry_run"))))
 
     def t_watch_once(self, a: dict) -> dict:
         cfg = self.ctx.config

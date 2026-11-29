@@ -42,9 +42,9 @@ lines, highlighted, pngs, svgs, images, crops, new_clusters, anchored, render_er
 
 **anchored.json**: pages, clusters, lines, words under each cluster, highlighted text, new-ink flags, crop bands. Field reference: `docs/SCHEMA.md`.
 
-**Exit codes**: 0 success; 1 `watch --once` with errors or `doctor` with a failed check; 2 usage, config or review error; 3 `resolve` found no ink; 4 `reply` displaced a stroke.
+**Exit codes**: 0 success; 1 `watch --once` with errors, `doctor` with a failed check, `inspect` with a problem, or `replay` with a failed hook; 2 usage, config or review error; 3 `resolve` found no ink; 4 `reply` displaced a stroke.
 
-**MCP** (`inkback mcp`, JSON-RPC 2.0, newline-delimited over stdio): tools `inkback_status`, `inkback_pending`, `inkback_queue`, `inkback_render`, `inkback_read_round`, `inkback_reply`, `inkback_approve`, `inkback_watch_once`; resources `inkback://queue` and `inkback://round/{note}/{round}`. `inkback_read_round` and `inkback_render` return page images inline.
+**MCP** (`inkback mcp`, JSON-RPC 2.0, newline-delimited over stdio): tools `inkback_status`, `inkback_pending`, `inkback_queue`, `inkback_render`, `inkback_read_round`, `inkback_reply`, `inkback_approve`, `inkback_inspect`, `inkback_replay`, `inkback_watch_once`; resources `inkback://queue` and `inkback://round/{note}/{round}`. `inkback_read_round` and `inkback_render` return page images inline.
 
 ## Answering a round
 

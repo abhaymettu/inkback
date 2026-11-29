@@ -13,6 +13,7 @@ A reviewer writes on a Markdown note with a stylus. inkback renders the note wit
 - Use the round's line numbers (page gutter, `anchored.json`) and pass `--round N`. inkback maps them past callouts added since.
 - Quote the handwriting verbatim before interpreting it. Ask with `--kind question` when a mark or arrow is ambiguous.
 - Approve only when the reviewer writes "go", ticks Approve, or says so.
+- When a round looks wrong (no event, strokes off their words, a hook that never fired), run `inkback inspect <note>` before changing anything; `inkback replay <note>` re-sends the round to hooks.
 
 ## Answer a round
 

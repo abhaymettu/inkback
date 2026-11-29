@@ -77,6 +77,19 @@ def build_parser() -> argparse.ArgumentParser:
     apv.add_argument("--by", default="agent")
     apv.add_argument("--json", action="store_true")
     sub.add_parser("status", help="tracked notes, rounds and undelivered events").add_argument("--json", action="store_true")
+    ins = sub.add_parser("inspect", help="one note's review state: ink health, anchors, rounds, outbox, hooks, problems "
+                                         "(exit 1 when it lists a problem)")
+    ins.add_argument("note")
+    ins.add_argument("--json", action="store_true")
+    rpl = sub.add_parser("replay", help="send a stored round's event.json to hooks again, to test an integration "
+                                        "(exit 1 when a hook fails)")
+    rpl.add_argument("note")
+    rpl.add_argument("--round", type=int, dest="rnd", help="round number (default: the latest)")
+    rpl.add_argument("--on-ink", action="append", metavar="CMD", help="send to this shell command instead of the "
+                                                                      "configured hooks (repeatable)")
+    rpl.add_argument("--webhook", action="append", metavar="URL", help="send to this URL instead (repeatable)")
+    rpl.add_argument("--dry-run", action="store_true", help="list the targets, send nothing")
+    rpl.add_argument("--json", action="store_true")
     sub.add_parser("mcp", help="run the MCP server on stdin/stdout (for Claude Code, Codex, Cursor, OpenCode, ...)")
     sv = sub.add_parser("service", help="print a systemd user unit or a macOS LaunchAgent that runs `inkback watch`")
     sv.add_argument("--kind", choices=["systemd", "launchd"], default="launchd" if sys.platform == "darwin" else "systemd")
@@ -177,6 +190,26 @@ def _run(a: argparse.Namespace, ctx: loop.Context) -> int:
         else:
             print(text, end="")
         return 0
+    if a.cmd == "inspect":
+        from . import rounds
+
+        res = rounds.inspect(a.note, ctx)
+        if not _out(a, res):
+            _print_inspect(res)
+        return 1 if res["problems"] else 0
+    if a.cmd == "replay":
+        from . import rounds
+
+        override = (a.on_ink or []) + (a.webhook or [])
+        res = rounds.replay(a.note, a.rnd, ctx, targets=override or None, dry_run=a.dry_run)
+        if not _out(a, res):
+            print(f"{res['note']} r{res['round']}: {res['event_file']}")
+            if not res["targets"]:
+                print("no targets: configure [[hooks]] or pass --on-ink / --webhook")
+            for t in res["targets"]:
+                state = "would send" if a.dry_run else ("sent" if t in res["delivered"] else "FAILED")
+                print(f"  {state:10} {t}")
+        return 1 if res["failed"] else 0
     if a.cmd == "queue":
         res = core.queue(a.note, a.title, vault, owner=a.owner)
         print(f"{'queued' if res['added'] else 'already queued'}: {res['note']}"
@@ -300,6 +333,30 @@ def _reply(a: argparse.Namespace, ctx: loop.Context) -> int:
                 print(f"footer updated on {res['note']} (r{res['round']})")
         print(loop.describe_check(res["check"]))
     return 4 if res["check"]["displaced"] else 0
+
+
+def _print_inspect(r: dict) -> None:
+    ink, an, n = r["ink"], r["anchors"], r["state"] or {}
+    print(f"{r['note']}  ({r['editor']}{'' if r['note_exists'] else ', note missing'})")
+    print(f"  status   {r['frontmatter'].get('review_status', '-')} r{r['frontmatter'].get('review_round', '0')}"
+          f"; owner {r['owner'] or '-'}" + (f" (route {r['route']})" if r["route"] else ""))
+    print(f"  ink      {ink['state']}, {ink['strokes']} strokes" + (f", {ink['age_s']:g}s old" if "age_s" in ink else "")
+          + f"  {ink['path']}")
+    if an:
+        print(f"  anchors  {an['exact']} exact, {an['moved']} moved, {an['clamped']} clamped of {an['total']}")
+    if n:
+        print(f"  state    {n.get('status', '-')} r{n.get('round', 0)}, routed {n.get('routed_at', '-')}, "
+              f"delivered {n.get('delivered', '-')}")
+    for row in r["rounds"]:
+        print(f"  r{row['round']:<7} {row.get('images', 0)} image(s), {row.get('new_strokes', '?')} new strokes"
+              + (f", render error: {row['render_error']}" if row.get("render_error") else "") + f"  {row['dir']}")
+    print(f"  hooks    {', '.join(r['hooks']) or '-'}")
+    for o in r["outbox"]:
+        print(f"  outbox   {o['id']} -> {o['target']} ({o['attempts']} attempts)")
+    for p in r["problems"]:
+        print(f"  problem  {p}")
+    for p in r["notes"]:
+        print(f"  note     {p}")
 
 
 def _watch(a: argparse.Namespace, ctx: loop.Context) -> int:

@@ -94,6 +94,8 @@ Two ways to split work:
 ## Testing an integration without a tablet
 
 - `inkback watch --once --dry-run` reports what would route and writes nothing.
+- `inkback replay <note> [--round N]` sends a stored round's `event.json` to the configured hooks again, or to `--on-ink CMD` / `--webhook URL` instead. The copy carries `"replay": true` and the original `id`. State and the outbox are not written.
+- `inkback inspect <note>` prints the note's ink state, anchor check, rounds, outbox entries and the hooks its rounds go to, and exits 1 when something needs attention.
 - A `file` hook (`dir = "outbox"`) captures each event as `<event id>.json` for inspection.
 - `examples/hooks/log-event.sh` appends every event it receives to a log.
 - `examples/vault` holds a real note and a real Pencil Layer sidecar. `inkback --vault examples/vault render specs/qwen3-8b-sft-r4.md` renders it.
