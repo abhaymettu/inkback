@@ -551,3 +551,22 @@ class TestHiddenFolders(LoopCase):
             self.v.write(rel, "# x\n")
             self.v.write(rel[:-3] + ed.suffix, json.dumps({"strokes": []}))
         self.assertEqual([c.note for c in ed.list_ink_candidates()], ["a.md"])
+
+
+class TestChromeStallsAfterWriting(LoopCase):
+    def test_output_written_before_a_stall_is_kept(self) -> None:
+        out = self.v.tmp / "shot.png"
+        chrome = self.v.tmp / "stall-chrome"
+        args_file = self.v.tmp / "stall-args.txt"
+        chrome.write_text(f'#!/bin/sh\necho "$@" > "{args_file}"\nprintf png > "{out}"\nsleep 30\n')
+        chrome.chmod(0o755)
+        with mock.patch.dict("os.environ", {"INKBACK_CHROME_TIMEOUT_S": "1"}):
+            t0 = time.time()
+            pr._run_chrome(str(chrome), [f"--screenshot={out}"], self.v.tmp, "screenshot", done=lambda r: out.is_file())
+            self.assertLess(time.time() - t0, 10)
+            out.unlink()
+            with self.assertRaises(pr.ReviewError):
+                pr._run_chrome(str(chrome), [], self.v.tmp, "screenshot", done=lambda r: False)
+        args = args_file.read_text()
+        self.assertIn("--use-mock-keychain", args, "a fresh profile on macOS must not wait on the keychain")
+        self.assertIn("--password-store=basic", args)

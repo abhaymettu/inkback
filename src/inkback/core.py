@@ -818,15 +818,23 @@ def chrome_timeout_s() -> float:
         return 120.0
 
 
-def _run_chrome(chrome: str, extra: list[str], workdir: Path, what: str) -> subprocess.CompletedProcess:
-    """One headless Chromium call with a throwaway profile under workdir; a hang becomes a ReviewError."""
+def _run_chrome(chrome: str, extra: list[str], workdir: Path, what: str,
+                done: Callable[[subprocess.CompletedProcess], bool] | None = None) -> subprocess.CompletedProcess:
+    """One headless Chromium call with a throwaway profile under workdir. A call past the timeout is killed; if
+    `done` says its output is already there (Chrome wrote it, then stalled on exit), the result is kept, else it is
+    a ReviewError."""
     profile = workdir / "chrome-profile"
     args = _chrome_base(chrome) + [f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
-                                   "--disable-extensions"] + extra
+                                   "--disable-extensions", "--use-mock-keychain", "--password-store=basic",
+                                   "--disable-background-networking", "--disable-component-update", "--disable-sync"] + extra
     limit = chrome_timeout_s()
     try:
         return subprocess.run(args, check=False, capture_output=True, text=True, timeout=limit)
     except subprocess.TimeoutExpired as e:
+        dec = lambda b: b.decode("utf-8", "replace") if isinstance(b, bytes) else (b or "")
+        r = subprocess.CompletedProcess(args, -9, dec(e.stdout), dec(e.stderr))
+        if done is not None and done(r):
+            return r
         raise ReviewError(f"Chromium {what} did not finish in {limit:g} s ({chrome}); set INKBACK_CHROME_TIMEOUT_S, "
                           "point INKBACK_CHROME at chromium-headless-shell, or render with --layout estimate") from e
 
@@ -838,7 +846,7 @@ def chrome_measure(html_doc: str, workdir: Path) -> dict:
     p = workdir / "measure.html"
     p.write_text(html_doc, encoding="utf-8")
     r = _run_chrome(chrome, ["--window-size=1600,1200", "--virtual-time-budget=3000", "--dump-dom", p.as_uri()],
-                    workdir, "measure pass")
+                    workdir, "measure pass", done=lambda r: "</pre>" in r.stdout and 'id="pl-layout"' in r.stdout)
     m = re.search(r'<pre id="pl-layout"[^>]*>(.*?)</pre>', r.stdout, re.DOTALL)
     if not m:
         raise ReviewError(f"Chromium measure pass returned no layout (exit {r.returncode}): {r.stderr.strip()[-400:]}")
@@ -1683,7 +1691,7 @@ def render(
                 url = src.as_uri() + f"#y={a}&p={k}"
                 r = _run_chrome(chrome, [f"--force-device-scale-factor={SCALE}", f"--window-size={page_w},{h}",
                                          "--virtual-time-budget=2000", f"--screenshot={png}", url],
-                                work, f"screenshot of page {k + 1}")
+                                work, f"screenshot of page {k + 1}", done=lambda r, png=png: png.is_file())
                 if not png.is_file():
                     raise ReviewError(f"screenshot failed for page {k + 1}: {r.stderr.strip()[-400:]}")
                 pngs.append(str(png))
@@ -1692,7 +1700,7 @@ def render(
                 url = src.as_uri() + f"#y={a}&c=1"
                 r = _run_chrome(chrome, [f"--force-device-scale-factor={SCALE}", f"--window-size={page_w},{math.ceil(b - a)}",
                                          "--virtual-time-budget=2000", f"--screenshot={png}", url],
-                                work, f"screenshot of cluster c{ci + 1}")
+                                work, f"screenshot of cluster c{ci + 1}", done=lambda r, png=png: png.is_file())
                 if not png.is_file():
                     raise ReviewError(f"crop screenshot failed for cluster c{ci + 1}: {r.stderr.strip()[-400:]}")
                 crop_files.append(str(png))
