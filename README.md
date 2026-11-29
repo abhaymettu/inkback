@@ -46,7 +46,7 @@ inkback is meant to be wired into whatever already runs your agents. Point your 
 
 | command | does |
 |---|---|
-| `inkback init [--harness NAME]` | writes a commented `inkback.toml`; registers the MCP server with Claude Code, Cursor, VS Code, Gemini CLI or OpenCode |
+| `inkback init [--harness NAME]` | writes a commented `inkback.toml` into the current folder; registers the MCP server with Claude Code, Cursor, VS Code, Gemini CLI or OpenCode |
 | `inkback doctor` | checks install, config, vault, ink files, renderer, state and hooks; exit 1 on a failure |
 | `inkback queue <note> [--owner NAME]` | stamps review frontmatter and lists the note on `Review/Review-Queue.md` |
 | `inkback watch [--once] [--on-ink CMD] [--webhook URL]` | turns settled ink into rounds and delivers them |

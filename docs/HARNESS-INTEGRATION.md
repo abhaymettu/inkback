@@ -13,12 +13,12 @@ All three converge on the same writes: `inkback reply` (or `inkback_reply`, or `
 ## Setup
 
 ```sh
-inkback --vault ~/Notes init --harness claude-code     # writes inkback.toml and .mcp.json
+inkback --vault ~/Notes init --harness claude-code     # writes ./inkback.toml and ./.mcp.json
 inkback doctor                                          # checks config, vault, sidecars, Chromium, hooks
 inkback watch                                           # push mode; or let the harness call inkback mcp
 ```
 
-`--harness` repeats. `claude-code`, `cursor`, `vscode`, `gemini` and `opencode` are written into the project; `codex`, `windsurf` and `zed` are printed for you to paste into the home-folder config.
+Run it in the folder the agent works in. `inkback.toml` records the vault, so later commands from that folder or below find it. `--harness` repeats. `claude-code`, `cursor`, `vscode`, `gemini` and `opencode` are written into the project; `codex`, `windsurf` and `zed` are printed for you to paste into the home-folder config.
 
 ## Per harness
 

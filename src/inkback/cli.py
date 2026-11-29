@@ -84,7 +84,7 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--webhook", action="append", metavar="URL")
     sv.add_argument("--output", "-o", help="write here instead of stdout")
     it = sub.add_parser("init", help="write a commented inkback.toml and register `inkback mcp` with a harness")
-    it.add_argument("--dir", help="where inkback.toml goes (default: the vault)")
+    it.add_argument("--dir", help="where inkback.toml and project harness files go (default: the current folder)")
     it.add_argument("--harness", action="append", metavar="NAME",
                     help="register the MCP server: claude-code, cursor, vscode, gemini, opencode (written into "
                          "--dir), codex, windsurf, zed (printed: user-level files are never written)")
@@ -241,7 +241,7 @@ def _run(a: argparse.Namespace, ctx: loop.Context) -> int:
 def _init(a: argparse.Namespace, ctx: loop.Context) -> int:
     from . import scaffold
 
-    root = Path(a.dir).expanduser().resolve() if a.dir else ctx.vault
+    root = Path(a.dir or ".").expanduser().resolve()
     res = scaffold.init(root, ctx.vault, ctx.config.editor, a.harness, a.on_ink, a.webhook, a.format, a.force)
     if _out(a, res):
         return 0

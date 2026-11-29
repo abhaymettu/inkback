@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import tomllib
@@ -96,7 +97,7 @@ class TestInit(VaultCase):
 
     def test_cli_init(self) -> None:
         out = io.StringIO()
-        with redirect_stdout(out):
+        with redirect_stdout(out), contextlib.chdir(self.v.root):
             rc = cli.main(["--vault", str(self.v.root), "init", "--harness", "claude-code", "--harness", "codex",
                            "--on-ink", "echo hi", "--json"])
         self.assertEqual(rc, 0)
@@ -104,6 +105,18 @@ class TestInit(VaultCase):
         self.assertEqual([h["written"] for h in res["harnesses"]], [True, False])
         self.assertTrue((self.v.root / ".mcp.json").is_file())
         self.assertIn('command = "echo hi"', (self.v.root / "inkback.toml").read_text())
+
+    def test_init_from_a_project_folder_points_later_commands_at_the_vault(self) -> None:
+        proj = self.v.root.parent / (self.v.root.name + "-project")
+        proj.mkdir()
+        self.v.write("specs/run-04.md", "# run 04\n")
+        with redirect_stdout(io.StringIO()), contextlib.chdir(proj):
+            self.assertEqual(cli.main(["--vault", str(self.v.root), "init", "--harness", "claude-code"]), 0)
+            self.assertTrue((proj / "inkback.toml").is_file())
+            self.assertTrue((proj / ".mcp.json").is_file())
+            self.assertFalse((self.v.root / "inkback.toml").exists())
+            self.assertEqual(cf.load(start=proj, env={}, user=False).vault, self.v.root)
+            self.assertEqual(cli.main(["queue", "specs/run-04.md", "--owner", "claude-code"]), 0)
 
 
 class TestDoctor(VaultCase):
