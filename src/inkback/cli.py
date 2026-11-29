@@ -83,6 +83,19 @@ def build_parser() -> argparse.ArgumentParser:
     sv.add_argument("--on-ink", action="append", metavar="CMD")
     sv.add_argument("--webhook", action="append", metavar="URL")
     sv.add_argument("--output", "-o", help="write here instead of stdout")
+    it = sub.add_parser("init", help="write a commented inkback.toml and register `inkback mcp` with a harness")
+    it.add_argument("--dir", help="where inkback.toml goes (default: the vault)")
+    it.add_argument("--harness", action="append", metavar="NAME",
+                    help="register the MCP server: claude-code, cursor, vscode, gemini, opencode (written into "
+                         "--dir), codex, windsurf, zed (printed: user-level files are never written)")
+    it.add_argument("--on-ink", action="append", metavar="CMD", help="add a shell hook")
+    it.add_argument("--webhook", action="append", metavar="URL", help="add a webhook hook")
+    it.add_argument("--format", choices=list(_config.RENDER_FORMATS), default="auto")
+    it.add_argument("--force", action="store_true", help="overwrite an existing inkback.toml")
+    it.add_argument("--json", action="store_true")
+    dr = sub.add_parser("doctor", help="check install, config, vault, editor, renderer and hooks (exit 1 on a failure)")
+    dr.add_argument("--no-render", action="store_true", help="skip the smoke render")
+    dr.add_argument("--json", action="store_true")
     cf = sub.add_parser("config", help="print the effective settings and the files they came from")
     cf.add_argument("--json", action="store_true")
     return ap
@@ -138,6 +151,18 @@ def _run(a: argparse.Namespace, ctx: loop.Context) -> int:
             for w in res["warnings"]:
                 print(f"warning: {w}")
         return 0
+    if a.cmd == "init":
+        return _init(a, ctx)
+    if a.cmd == "doctor":
+        from . import doctor
+
+        checks = doctor.run(ctx, render=not a.no_render)
+        if not _out(a, {"ok": not doctor.failed(checks), "checks": [c.as_dict() for c in checks]}):
+            for c in checks:
+                print(f"{c.status:4}  {c.name:9} {c.detail}")
+            n = {s: sum(1 for c in checks if c.status == s) for s in ("ok", "warn", "fail")}
+            print(f"{n['ok']} ok, {n['warn']} warn, {n['fail']} fail")
+        return 1 if doctor.failed(checks) else 0
     if a.cmd == "mcp":
         from . import mcp
 
@@ -210,6 +235,26 @@ def _run(a: argparse.Namespace, ctx: loop.Context) -> int:
             for qn in res["queued"]:
                 if qn not in res["notes"]:
                     print(f"  {'queued':9} r0  {qn}")
+    return 0
+
+
+def _init(a: argparse.Namespace, ctx: loop.Context) -> int:
+    from . import scaffold
+
+    root = Path(a.dir).expanduser().resolve() if a.dir else ctx.vault
+    res = scaffold.init(root, ctx.vault, ctx.config.editor, a.harness, a.on_ink, a.webhook, a.format, a.force)
+    if _out(a, res):
+        return 0
+    if res["config_written"]:
+        print(f"wrote {res['config']}")
+    else:
+        print(f"kept {res['config']} (exists; --force overwrites)")
+    for h in res["harnesses"]:
+        if h["written"]:
+            print(f"{'updated' if h['replaced'] else 'registered'} inkback mcp in {h['path']} ({h['harness']})")
+        else:
+            print(f"\n{h['harness']}: add this to {h['path']}:\n{h['snippet']}")
+    print("next: `inkback doctor`, then `inkback watch` (or let your harness call `inkback mcp`)")
     return 0
 
 
