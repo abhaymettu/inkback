@@ -62,5 +62,31 @@ class McpDocTest(unittest.TestCase):
             self.assertTrue(f"`{version}`" in doc, version)
 
 
+class LinkTest(unittest.TestCase):
+    """Every repository path a public doc links to exists."""
+
+    DOCS = ("README.md", "AGENTS.md", "llms.txt", "skills/inkback/SKILL.md", *sorted(
+        p.relative_to(ROOT).as_posix() for p in (ROOT / "docs").glob("*.md")))
+    REPO = "https://github.com/abhaymettu/inkback/"
+
+    def test_links_resolve(self) -> None:
+        bad = []
+        for rel in self.DOCS:
+            doc = ROOT / rel
+            if not doc.is_file():
+                continue
+            for target in re.findall(r"\]\(([^)\s]+)\)", doc.read_text(encoding="utf-8")):
+                target = target.split("#", 1)[0]
+                if target.startswith(self.REPO):
+                    path = ROOT / re.sub(r"^(blob|tree)/main/", "", target[len(self.REPO):])
+                elif "://" in target or target.startswith("mailto:") or not target:
+                    continue
+                else:
+                    path = (doc.parent / target).resolve()
+                if not path.exists():
+                    bad.append(f"{rel} -> {target}")
+        self.assertEqual(bad, [])
+
+
 if __name__ == "__main__":
     unittest.main()

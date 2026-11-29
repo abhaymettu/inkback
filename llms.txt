@@ -1,0 +1,23 @@
+# inkback
+
+> Turns Apple Pencil (or any stylus) ink on a Markdown note into a numbered review round for a coding agent: the note is rendered with its strokes to line-numbered pages, every stroke cluster is indexed with the words under it, one event goes to your hooks or MCP client, and the agent's replies are inserted as callouts that keep every stroke on its words. Python 3.11+, standard library only.
+
+Write to an inked note only through `inkback reply`, `inkback approve`, the MCP tools or `inkback.edit_note`; a generic file edit moves strokes off their lines. Line numbers come from the round's pages; pass `--round N`.
+
+## Docs
+
+- [README](https://github.com/abhaymettu/inkback/blob/main/README.md): definition, quickstart, command table
+- [AGENTS.md](https://github.com/abhaymettu/inkback/blob/main/AGENTS.md): invariants, round lifecycle, event and exit-code contracts, extension seams, recipes
+- [Agent skill](https://github.com/abhaymettu/inkback/blob/main/skills/inkback/SKILL.md): how to answer a round
+- [Architecture](https://github.com/abhaymettu/inkback/blob/main/docs/ARCHITECTURE.md): modules, round steps, anchoring, concurrency, state layout, retries
+- [Configuration](https://github.com/abhaymettu/inkback/blob/main/docs/CONFIGURATION.md): every inkback.toml key, environment variables, flags
+- [MCP server](https://github.com/abhaymettu/inkback/blob/main/docs/MCP.md): tools, arguments, resources, client configs
+- [Harness integration](https://github.com/abhaymettu/inkback/blob/main/docs/HARNESS-INTEGRATION.md): push, pull and embed modes for Claude Code, Codex, OpenCode, Cursor, Gemini CLI, Aider and custom loops
+- [Custom adapters](https://github.com/abhaymettu/inkback/blob/main/docs/CUSTOM-ADAPTERS.md): EditorAdapter and DeliveryAdapter protocols, a converting adapter
+- [Schema](https://github.com/abhaymettu/inkback/blob/main/docs/SCHEMA.md): Pencil Layer sidecar format, render outputs, anchored.json
+
+## Examples
+
+- [Harness templates](https://github.com/abhaymettu/inkback/tree/main/examples/harnesses): hook scripts and MCP configs per harness
+- [Custom ink format adapter](https://github.com/abhaymettu/inkback/blob/main/examples/adapters/line_strokes.py)
+- [Example vault](https://github.com/abhaymettu/inkback/tree/main/examples/vault): a real note with a real Pencil Layer sidecar
