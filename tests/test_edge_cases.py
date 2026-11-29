@@ -490,3 +490,17 @@ class TestMcpReplyDisplaced(LoopCase):
             res = srv.call_tool({"name": "inkback_reply", "arguments": {"note": "a.md", "after_line": 2, "body": "x"}})
         self.assertTrue(res.get("isError"))
         self.assertIn("displaced", res["content"][0]["text"])
+
+
+class TestDryRunFreshInk(LoopCase):
+    def test_dry_run_with_fresh_ink_predicts_the_skip(self) -> None:
+        note = self.v.fixture()
+        side = self.ink_path(note)
+        side.write_text(side.read_text())  # the plugin just saved
+        edit = lambda ls: ls[:5] + ["A new line."] + ls[5:]
+        dry = rl.edit_note(self.v.root, note, edit, wait_s=0, debounce_s=60, dry_run=True)
+        wet = rl.edit_note(self.v.root, note, edit, wait_s=0, debounce_s=60)
+        self.assertIn("sidecar_skipped", wet)
+        self.assertIn("sidecar_skipped", dry)
+        self.assertEqual(dry["displaced"], wet["displaced"])
+        self.assertEqual(dry["after"], wet["after"])

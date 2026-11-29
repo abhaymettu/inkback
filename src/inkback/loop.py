@@ -601,6 +601,10 @@ def edit_note(vault: Path | None, rel: str, fn: Callable[[list[str]], list[str]]
         report["diff"] = "".join(difflib.unified_diff(old_text.splitlines(keepends=True), new_text.splitlines(keepends=True),
                                                       f"a/{rel}", f"b/{rel}"))
         final = new_data if new_data is not None else data
+        if data is not None and new_data is not None and new_data != data and not sidecar_quiet(side_path, debounce_s, 0):
+            report["sidecar_skipped"] = (f"ink written inside the {debounce_s:g}s quiet window; a real edit now would "
+                                         "leave anchors to the plugin's hash search")
+            final = data
         if final is not None:
             after = _resolve_all(new_cm, final)
             report.update(sidecar=str(side_path), anchors=len(after), after=_counts(after),
