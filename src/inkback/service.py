@@ -25,7 +25,7 @@ def command(ctx: loop.Context, on_ink: list[str] | None, webhooks: list[str] | N
 
 
 def _env() -> dict[str, str]:
-    keep = ("PATH", "INKBACK_STATE", "INKBACK_CHROME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "HOME")
+    keep = ("PATH", "INKBACK_STATE", "INKBACK_CHROME", "INKBACK_CHROME_TIMEOUT_S", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "HOME")
     return {k: os.environ[k] for k in keep if os.environ.get(k)}
 
 

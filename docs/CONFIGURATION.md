@@ -167,6 +167,7 @@ Frontmatter `review_owner` always takes precedence over a route's `owner`.
 | `INKBACK_WEBHOOK_SECRET` | HMAC secret for `INKBACK_WEBHOOK` |
 | `INKBACK_STATE` | state folder (default `$XDG_STATE_HOME/inkback`, else `~/.local/state/inkback`) |
 | `INKBACK_CHROME` | Chromium or Chrome binary used for measured layout and PNG pages |
+| `INKBACK_CHROME_TIMEOUT_S` | seconds one Chromium call may run (default 120); a call past it is an error, and `layout = "auto"` then falls back to the estimate when no PNG is asked for |
 
 ## Command-line flags
 

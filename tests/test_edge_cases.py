@@ -228,3 +228,30 @@ class TestWatchInterval(LoopCase):
             except KeyboardInterrupt:
                 pass
         self.assertEqual(slept, [0.25])
+
+
+class TestChromeHang(LoopCase):
+    """A Chrome that never exits (seen on a macOS CI runner with a full Chrome install) must not hang render or
+    surface as a raw subprocess.TimeoutExpired."""
+
+    def fake_chrome(self, body: str) -> Path:
+        p = self.v.tmp / "fake-chrome"
+        p.write_text("#!/bin/sh\n" + body + "\n")
+        p.chmod(0o755)
+        return p
+
+    def test_hung_measure_is_a_review_error_and_auto_falls_back_to_estimate(self) -> None:
+        note = self.v.fixture()
+        args_file = self.v.tmp / "args.txt"
+        chrome = self.fake_chrome(f'echo "$@" > {args_file}\nsleep 30')
+        env = {"INKBACK_CHROME": str(chrome), "INKBACK_CHROME_TIMEOUT_S": "1"}
+        with mock.patch.dict("os.environ", env):
+            with self.assertRaises(pr.ReviewError) as cm:
+                pr.render(note, self.v.tmp / "o1", self.v.root, fmt="svg", layout="chromium")
+            self.assertIn("did not finish", str(cm.exception))
+            res = pr.render(note, self.v.tmp / "o2", self.v.root, fmt="svg", layout="auto")
+        self.assertEqual(res["layout_engine"], "estimate")
+        self.assertTrue(res["svgs"])
+        args = args_file.read_text()
+        self.assertIn("--user-data-dir=", args, "a throwaway profile keeps Chrome off the user's own profile")
+        self.assertIn("--no-first-run", args)

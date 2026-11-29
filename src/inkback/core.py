@@ -810,16 +810,35 @@ def _chrome_base(chrome: str) -> list[str]:
     return args
 
 
+def chrome_timeout_s() -> float:
+    """Seconds one Chromium call may run ($INKBACK_CHROME_TIMEOUT_S, default 120)."""
+    try:
+        return max(1.0, float(os.environ.get("INKBACK_CHROME_TIMEOUT_S", "120")))
+    except ValueError:
+        return 120.0
+
+
+def _run_chrome(chrome: str, extra: list[str], workdir: Path, what: str) -> subprocess.CompletedProcess:
+    """One headless Chromium call with a throwaway profile under workdir; a hang becomes a ReviewError."""
+    profile = workdir / "chrome-profile"
+    args = _chrome_base(chrome) + [f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
+                                   "--disable-extensions"] + extra
+    limit = chrome_timeout_s()
+    try:
+        return subprocess.run(args, check=False, capture_output=True, text=True, timeout=limit)
+    except subprocess.TimeoutExpired as e:
+        raise ReviewError(f"Chromium {what} did not finish in {limit:g} s ({chrome}); set INKBACK_CHROME_TIMEOUT_S, "
+                          "point INKBACK_CHROME at chromium-headless-shell, or render with --layout estimate") from e
+
+
 def chrome_measure(html_doc: str, workdir: Path) -> dict:
     chrome = find_chrome()
     if not chrome:
         raise ReviewError("no Chromium found (set INKBACK_CHROME, or install Playwright's chromium-headless-shell)")
     p = workdir / "measure.html"
     p.write_text(html_doc, encoding="utf-8")
-    r = subprocess.run(
-        _chrome_base(chrome) + ["--window-size=1600,1200", "--virtual-time-budget=3000", "--dump-dom", p.as_uri()],
-        check=False, capture_output=True, text=True, timeout=120,
-    )
+    r = _run_chrome(chrome, ["--window-size=1600,1200", "--virtual-time-budget=3000", "--dump-dom", p.as_uri()],
+                    workdir, "measure pass")
     m = re.search(r'<pre id="pl-layout"[^>]*>(.*?)</pre>', r.stdout, re.DOTALL)
     if not m:
         raise ReviewError(f"Chromium measure pass returned no layout (exit {r.returncode}): {r.stderr.strip()[-400:]}")
@@ -1439,7 +1458,7 @@ def render(
     estimate_layout), "both", or "auto" (PNG when Chromium is found and screenshot is on, else SVG).
     crops: also write one close-up per ink cluster ({slug}.cN.png or .svg).
     prior_strokes: stroke ids from earlier rounds; those strokes are drawn faded and clusters say which ink is new.
-    layout: "chromium", "estimate" (text model, no browser) or "auto" (Chromium when found). PNG needs Chromium.
+    layout: "chromium", "estimate" (text model, no browser) or "auto" (Chromium when found and it answers, else the estimate). PNG needs Chromium.
     ctx: an inkback.Context; supplies the vault and editor when they are not given.
     """
     if fmt not in ("auto", "png", "svg", "both"):
@@ -1479,7 +1498,12 @@ def render(
         if measurer is not None:
             engine, raw = "custom", measurer(measure_html(doc), work)
         elif chrome is not None and layout != "estimate":
-            engine, raw = "chromium", chrome_measure(measure_html(doc), work)
+            try:
+                engine, raw = "chromium", chrome_measure(measure_html(doc), work)
+            except ReviewError:
+                if layout == "chromium" or want_png:
+                    raise
+                engine, raw = "estimate", estimate_layout(doc)
         else:
             engine, raw = "estimate", estimate_layout(doc)
         lay = layout_from_raw(raw)
@@ -1637,22 +1661,18 @@ def render(
                 png = out / page_meta[k]["png"]
                 h = math.ceil(HEADER_H + (b - a))
                 url = src.as_uri() + f"#y={a}&p={k}"
-                r = subprocess.run(
-                    _chrome_base(chrome) + [f"--force-device-scale-factor={SCALE}", f"--window-size={page_w},{h}",
-                                            "--virtual-time-budget=2000", f"--screenshot={png}", url],
-                    check=False, capture_output=True, text=True, timeout=120,
-                )
+                r = _run_chrome(chrome, [f"--force-device-scale-factor={SCALE}", f"--window-size={page_w},{h}",
+                                         "--virtual-time-budget=2000", f"--screenshot={png}", url],
+                                work, f"screenshot of page {k + 1}")
                 if not png.is_file():
                     raise ReviewError(f"screenshot failed for page {k + 1}: {r.stderr.strip()[-400:]}")
                 pngs.append(str(png))
             for ci, (a, b) in enumerate(bands if crops else []):
                 png = out / f"{slug}.c{ci + 1}.png"
                 url = src.as_uri() + f"#y={a}&c=1"
-                r = subprocess.run(
-                    _chrome_base(chrome) + [f"--force-device-scale-factor={SCALE}", f"--window-size={page_w},{math.ceil(b - a)}",
-                                            "--virtual-time-budget=2000", f"--screenshot={png}", url],
-                    check=False, capture_output=True, text=True, timeout=120,
-                )
+                r = _run_chrome(chrome, [f"--force-device-scale-factor={SCALE}", f"--window-size={page_w},{math.ceil(b - a)}",
+                                         "--virtual-time-budget=2000", f"--screenshot={png}", url],
+                                work, f"screenshot of cluster c{ci + 1}")
                 if not png.is_file():
                     raise ReviewError(f"crop screenshot failed for cluster c{ci + 1}: {r.stderr.strip()[-400:]}")
                 crop_files.append(str(png))
