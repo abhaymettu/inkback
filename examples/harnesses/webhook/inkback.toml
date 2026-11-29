@@ -1,0 +1,6 @@
+[[hooks]]
+name = "inbox"
+url = "http://localhost:8787/ink"
+secret_env = "INKBACK_WEBHOOK_SECRET"
+headers = { X-Team = "plans" }
+timeout_s = 10

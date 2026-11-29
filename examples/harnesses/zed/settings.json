@@ -1,0 +1,9 @@
+{
+  "context_servers": {
+    "inkback": {
+      "command": "inkback",
+      "args": ["mcp"],
+      "env": { "INKBACK_VAULT": "/Users/you/Notes" }
+    }
+  }
+}

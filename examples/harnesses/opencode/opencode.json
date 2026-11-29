@@ -1,0 +1,11 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "inkback": {
+      "type": "local",
+      "command": ["inkback", "mcp"],
+      "enabled": true,
+      "environment": { "INKBACK_VAULT": "/Users/you/Notes" }
+    }
+  }
+}
