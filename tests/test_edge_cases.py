@@ -479,3 +479,14 @@ class TestConcurrentWrites(LoopCase):
             t.join()
         for f in files:
             self.assertIsNotNone(rl.own_write_sha(f), f.name)
+
+
+class TestMcpReplyDisplaced(LoopCase):
+    def test_displaced_reply_is_an_error_result(self) -> None:
+        from inkback import mcp
+        srv = mcp.Server(rl.Context(self.v.root))
+        fake = {"note": "a.md", "check": {"displaced": 1, "sidecar_rewritten": True}, "inserted_at": [3]}
+        with mock.patch.object(rl, "reply_many", return_value=fake):
+            res = srv.call_tool({"name": "inkback_reply", "arguments": {"note": "a.md", "after_line": 2, "body": "x"}})
+        self.assertTrue(res.get("isError"))
+        self.assertIn("displaced", res["content"][0]["text"])

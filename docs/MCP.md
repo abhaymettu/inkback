@@ -27,7 +27,7 @@
 
 `note` accepts a vault-relative path, an absolute path, or a path relative to the server's working directory. `after_line` is the 1-based number from the page gutter of the round; with `round` set, numbers are mapped past callouts inserted earlier in the same round. `kind` is `answer`, `proposal`, `question` or `note`. `replies` is an array of `{after_line, body, kind}`.
 
-Every result has a text block with the JSON result; object results also carry it as `structuredContent`. A review error (missing note, displaced stroke, invalid line) is a tool result with `isError: true` and a message starting `inkback:`. A missing required argument or an unknown tool is a JSON-RPC error `-32602`.
+Every result has a text block with the JSON result; object results also carry it as `structuredContent`. A review error (missing note, invalid line) is a tool result with `isError: true` and a message starting `inkback:`. A reply that displaced a stroke is written, and its result also carries `isError: true`, an `inkback:` message first and the full result after it. A missing required argument or an unknown tool is a JSON-RPC error `-32602`.
 
 ### Images
 

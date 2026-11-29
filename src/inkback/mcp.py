@@ -314,7 +314,13 @@ class Server:
                 if "after_line" in a else []
         res = loop.reply_many(a["note"], replies, rnd=a.get("round"), author=a.get("author"), summary=a.get("summary"),
                               ctx=self.ctx, dry_run=bool(a.get("dry_run")))
-        return self.result(res)
+        out = self.result(res)
+        moved = (res.get("check") or {}).get("displaced") or 0
+        if moved:  # the CLI exits 4 here; the reply is written, and the caller has to look
+            out["content"].insert(0, _text(f"inkback: reply written, but {moved} stroke reference(s) displaced; "
+                                           "run inkback_inspect on the note"))
+            out["isError"] = True
+        return out
 
     def t_approve(self, a: dict) -> dict:
         return self.result(loop.approve(a["note"], bool(a.get("archive_ink")), a.get("message"), a.get("by") or "agent",
