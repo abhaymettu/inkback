@@ -258,6 +258,14 @@ class TestChromeHang(LoopCase):
         self.assertIn("--user-data-dir=", args, "a throwaway profile keeps Chrome off the user's own profile")
         self.assertIn("--no-first-run", args)
 
+    def test_timeout_error_carries_chrome_stderr(self) -> None:
+        chrome = self.fake_chrome("echo GPU process is not usable >&2\nsleep 60")
+        work = self.v.tmp / "work"
+        work.mkdir()
+        with mock.patch.dict("os.environ", {"INKBACK_CHROME_TIMEOUT_S": "1"}), self.assertRaises(pr.ReviewError) as cm:
+            pr._run_chrome(str(chrome), [], work, "screenshot")
+        self.assertIn("GPU process is not usable", str(cm.exception))
+
     def test_each_call_gets_its_own_profile(self) -> None:
         log = self.v.tmp / "profiles.txt"
         chrome = self.fake_chrome(f'for a in "$@"; do case "$a" in --user-data-dir=*) echo "$a" >> {log};; esac; done')

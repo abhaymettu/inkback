@@ -848,8 +848,10 @@ def _run_chrome(chrome: str, extra: list[str], workdir: Path, what: str,
         r = subprocess.CompletedProcess(args, -9, dec(out), dec(err))
         if done is not None and done(r):
             return r
+        tail = r.stderr.strip()[-400:]
         raise ReviewError(f"Chromium {what} did not finish in {limit:g} s ({chrome}); set INKBACK_CHROME_TIMEOUT_S, "
-                          "point INKBACK_CHROME at chromium-headless-shell, or render with --layout estimate") from e
+                          "point INKBACK_CHROME at chromium-headless-shell, or render with --layout estimate"
+                          + (f"; Chromium stderr: {tail}" if tail else "")) from e
     finally:
         if posix:  # helpers left behind after a normal exit
             with contextlib.suppress(OSError):
