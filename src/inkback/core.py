@@ -1390,7 +1390,15 @@ def _rel_to(p: Path, root: Path) -> str:
         return p.as_posix()
 
 
-def resolve(note: str | Path, vault: Path | None = None, editor: Any = None) -> dict:
+def _from_ctx(ctx: Any, vault: Path | None, editor: Any) -> tuple[Path | None, Any]:
+    """Vault and editor from an inkback.Context when the caller did not pass them."""
+    if ctx is None:
+        return vault, editor
+    return vault or ctx.vault, editor or ctx.editor
+
+
+def resolve(note: str | Path, vault: Path | None = None, editor: Any = None, ctx: Any = None) -> dict:
+    vault, editor = _from_ctx(ctx, vault, editor)
     vault = vault or vault_root()
     editor = editor or default_editor(vault)
     rel = note_vault_path(note, vault)
@@ -1423,6 +1431,7 @@ def render(
     crops: bool = False,
     prior_strokes: Iterable[str] | None = None,
     layout: str = "auto",
+    ctx: Any = None,
 ) -> dict:
     """Render a note and its ink to pages plus anchored.json.
 
@@ -1431,11 +1440,13 @@ def render(
     crops: also write one close-up per ink cluster ({slug}.cN.png or .svg).
     prior_strokes: stroke ids from earlier rounds; those strokes are drawn faded and clusters say which ink is new.
     layout: "chromium", "estimate" (text model, no browser) or "auto" (Chromium when found). PNG needs Chromium.
+    ctx: an inkback.Context; supplies the vault and editor when they are not given.
     """
     if fmt not in ("auto", "png", "svg", "both"):
         raise ReviewError(f"render format must be auto, png, svg or both, got {fmt!r}")
     if layout not in ("auto", "chromium", "estimate"):
         raise ReviewError(f"render layout must be auto, chromium or estimate, got {layout!r}")
+    vault, editor = _from_ctx(ctx, vault, editor)
     vault = vault or vault_root()
     editor = editor or default_editor(vault)
     info = resolve(note, vault, editor)
@@ -1681,7 +1692,8 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def scan(vault: Path | None = None, editor: Any = None) -> list[dict]:
+def scan(vault: Path | None = None, editor: Any = None, ctx: Any = None) -> list[dict]:
+    vault, editor = _from_ctx(ctx, vault, editor)
     vault = vault or vault_root()
     from .loop import read_ink_text
 

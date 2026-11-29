@@ -547,12 +547,22 @@ def _raw(path: Path) -> bytes | None:
         return None
 
 
-def edit_note(vault: Path, rel: str, fn: Callable[[list[str]], list[str]], debounce_s: float = DEFAULT_DEBOUNCE_S,
-              wait_s: float = DEFAULT_WAIT_S, editor: EditorAdapter | None = None, dry_run: bool = False,
-              fmap: _config.FrontmatterMap | None = None) -> dict:
+def edit_note(vault: Path | None, rel: str, fn: Callable[[list[str]], list[str]], debounce_s: float | None = None,
+              wait_s: float | None = None, editor: EditorAdapter | None = None, dry_run: bool = False,
+              fmap: _config.FrontmatterMap | None = None, ctx: Context | None = None) -> dict:
     """Apply fn to the note's lines, write atomically, keep the ink anchored. Returns the anchor self-check.
     fn sees the review keys under their canonical names (see to_canonical); `fmap` maps them back on write.
-    With dry_run, nothing is written and the report carries a unified `diff` plus the check the edit would get."""
+    With dry_run, nothing is written and the report carries a unified `diff` plus the check the edit would get.
+    `ctx` supplies the vault, editor, frontmatter map and quiet window when they are not given."""
+    if ctx is not None:
+        vault = vault or ctx.vault
+        editor = editor or ctx.editor
+        fmap = fmap if fmap is not None else ctx.config.frontmatter
+        debounce_s = ctx.config.debounce_s if debounce_s is None else debounce_s
+        wait_s = ctx.config.wait_s if wait_s is None else wait_s
+    debounce_s = DEFAULT_DEBOUNCE_S if debounce_s is None else debounce_s
+    wait_s = DEFAULT_WAIT_S if wait_s is None else wait_s
+    vault = vault or pr.vault_root()
     ed = editor or get_editor(vault)
     old_text = ed.read_document(rel)
     lines, nl, trailing = split_note(old_text)
@@ -1337,7 +1347,8 @@ def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debou
     return summary
 
 
-def status(vault: Path | None = None) -> dict:
+def status(vault: Path | None = None, ctx: Context | None = None) -> dict:
+    vault = vault or (ctx.vault if ctx is not None else None)
     st = load_state()
     return {"off": off_file().exists(), "notes": st["notes"], "outbox": len(st["outbox"]),
             "sidecars": len(st["sidecars"]), "last_pass": st.get("last_pass"),

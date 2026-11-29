@@ -4,6 +4,7 @@ and the SDK's `ctx=` contract."""
 
 from __future__ import annotations
 
+import inspect
 import json
 import time
 from pathlib import Path
@@ -11,6 +12,7 @@ from unittest import mock
 
 from test_inkback import FIX_INK, FIX_MD, LR, RISK, LoopCase, Sent, at
 
+import inkback
 import inkback.core as pr
 import inkback.loop as rl
 from inkback import config as cf
@@ -114,6 +116,27 @@ class TestNoteExtension(LoopCase):
         self.v.write("specs/data.csv", "a,b\n")
         with self.assertRaises(pr.ReviewError):
             pr.queue("specs/data.csv", None, self.v.root)
+
+
+class TestSDKContext(LoopCase):
+    def test_every_documented_engine_function_takes_ctx(self) -> None:
+        for name in ("watch_once", "render", "reply", "reply_many", "approve", "edit_note", "status", "resolve",
+                     "pending_rows"):
+            self.assertIn("ctx", inspect.signature(getattr(inkback, name)).parameters, name)
+
+    def test_ctx_supplies_vault_and_editor(self) -> None:
+        note = "specs/qwen3-8b-sft-r4.md"
+        self.v.write(note, FIX_MD.read_text())
+        self.v.write("specs/qwen3-8b-sft-r4.ink.json", FIX_INK.read_text())
+        self.set_mtime(self.v.root / "specs/qwen3-8b-sft-r4.ink.json", at(-60))
+        ctx = rl.Context(self.v.root, cf.Config(editor="markdown-sidecar"))
+        self.assertEqual(inkback.resolve(note, ctx=ctx)["sidecar"], "specs/qwen3-8b-sft-r4.ink.json")
+        self.assertEqual([r["note"] for r in inkback.pending_rows(ctx=ctx)], [note])
+        rep = inkback.edit_note(self.v.root, note, lambda ls: ls[:5] + ["Added."] + ls[5:], ctx=ctx, wait_s=0)
+        self.assertTrue(rep["sidecar_rewritten"])
+        self.assertIn("notes", inkback.status(ctx=ctx))
+        res = inkback.render(note, self.v.tmp / "out", ctx=ctx, fmt="svg", layout="estimate")
+        self.assertTrue(res["svgs"])
 
 
 class TestQuietWait(LoopCase):
