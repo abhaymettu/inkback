@@ -70,7 +70,7 @@ class Context:
 
     def __init__(self, vault: Path | None = None, config: _config.Config | None = None,
                  editor: EditorAdapter | None = None) -> None:
-        cfg = config or _config.load(vault=vault)
+        cfg = config or _config.load(vault=vault, start=Path.cwd())  # same discovery as the CLI
         self.vault = Path(vault or cfg.vault or pr.vault_root())
         self.config = cfg
         self.editor = editor or get_editor(self.vault, cfg.editor, cfg.editor_options)

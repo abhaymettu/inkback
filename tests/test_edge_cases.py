@@ -255,3 +255,18 @@ class TestChromeHang(LoopCase):
         args = args_file.read_text()
         self.assertIn("--user-data-dir=", args, "a throwaway profile keeps Chrome off the user's own profile")
         self.assertIn("--no-first-run", args)
+
+
+class TestSdkContextFindsProjectConfig(LoopCase):
+    def test_context_reads_the_nearest_project_file_like_the_cli(self) -> None:
+        import os
+        proj = self.v.tmp / "proj" / "sub"
+        proj.mkdir(parents=True)
+        (self.v.tmp / "proj" / "inkback.toml").write_text("[watch]\ndebounce_s = 3\n")
+        old = Path.cwd()
+        os.chdir(proj)
+        try:
+            ctx = rl.Context(self.v.root)
+        finally:
+            os.chdir(old)
+        self.assertEqual(ctx.config.debounce_s, 3.0)
