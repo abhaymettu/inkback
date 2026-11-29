@@ -65,7 +65,8 @@ Inserting a callout above a stroke shifts every line below it, so an edit made w
 
 - `watch_once`, `reply` and `approve` hold an exclusive lock on `$INKBACK_STATE/lock` while they read and write `state.json`, so a watcher, an MCP server and CLI calls can run at the same time.
 - Every file write is atomic: a temporary file in the same folder, then `os.replace`.
-- inkback records the hash of each sidecar it writes (`own-writes.json`), so its own write never reads as the plugin drawing.
+- inkback records the hash of each sidecar it writes and the ink fingerprint the write replaced (`own-writes.json`). A re-anchor can re-hash a stroke whose line was edited in place; when the stored bytes are inkback's own write of ink already routed, the watcher takes the new fingerprint as routed instead of starting a round.
+- A sidecar that disappears keeps its routed fingerprint in state, so a file that sync removes and restores does not start a round.
 - A sidecar the plugin wrote within `debounce_s` is not overwritten; the note edit still lands and the plugin's hash search keeps strokes on their words.
 
 ## State
@@ -78,7 +79,7 @@ Inserting a callout above a stroke shifts every line below it, so an edit made w
 | `rounds/<note key>/r<N>/` | one folder per round |
 | `log.jsonl` | one JSON line per engine event: `route`, `send-failed`, `delivered-late`, `dropped`, `approve`, `orphan`, `route-error` |
 | `seen.json` | sidecar hashes marked seen by `inkback pending --mark-seen` |
-| `own-writes.json` | hashes of sidecars inkback wrote |
+| `own-writes.json` | per sidecar: hash of inkback's last write and the fingerprint it replaced |
 | `archive/` | sidecars moved by `approve --archive-ink`, unless `[approve] archive_dir` is set |
 | `lock` | the state lock |
 | `OFF` | present: every pass is skipped |

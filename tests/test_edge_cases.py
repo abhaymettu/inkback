@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from unittest import mock
 
-from test_inkback import LoopCase
+from test_inkback import LR, RISK, LoopCase, Sent, at
 
 import inkback.loop as rl
 
@@ -34,6 +34,38 @@ class TestInkDuringQuietWait(LoopCase):
         self.assertIn("ink changed during the edit", rep["sidecar_skipped"])
 
 
+class TestOwnWritesAreNotInk(LoopCase):
+    def test_rehashed_anchor_on_a_replaced_line_is_not_a_new_round(self) -> None:
+        note = self.v.fixture()
+        self.add_stroke(note, "on-status", "review_status: waiting_for_ink")
+        ink = self.ink_path(note)
+        self.set_mtime(ink, at(-60))
+        sent = Sent()
+        self.watch(0, sent)
+        self.assertEqual(self.watch(20, sent)["routed"][0]["round"], 1)
+        before = ink.read_text()
+        rep = rl.reply(note, "Noted.", self.ln(note), rnd=1, vault=self.v.root, wait_s=0)
+        self.assertTrue(rep["check"]["sidecar_rewritten"])
+        self.assertNotEqual(ink.read_text(), before, "the status line changed, so its stroke was re-hashed")
+        self.set_mtime(ink, at(30))
+        self.assertEqual(self.watch(40, sent)["routed"], [], "inkback's own rewrite is not new ink")
+        self.assertEqual(self.watch(60, sent)["routed"], [])
+        self.assertEqual(len(sent.calls), 1)
+
+    def test_unrouted_ink_under_an_own_write_still_routes(self) -> None:
+        note = self.v.fixture()
+        ink = self.ink_path(note)
+        self.set_mtime(ink, at(-60))
+        sent = Sent()
+        self.watch(0, sent)
+        self.watch(20, sent)
+        self.add_stroke(note, "fresh", RISK)  # drawn, not yet routed
+        rl.reply(note, "Noted.", self.ln(note, LR), rnd=1, vault=self.v.root, wait_s=0, debounce_s=0)
+        self.set_mtime(ink, at(30))
+        self.watch(40, sent)
+        self.assertEqual(self.watch(60, sent)["routed"][0]["round"], 2, "the new stroke still starts round 2")
+
+
 class TestQuietWait(LoopCase):
     def test_waits_for_a_quiet_point_inside_wait_s(self) -> None:
         side = self.v.write("fresh.json", "{}")
@@ -42,3 +74,21 @@ class TestQuietWait(LoopCase):
         self.assertGreaterEqual(time.time() - t0, 0.2)
         self.v.write("fresh.json", "{}")
         self.assertFalse(rl.sidecar_quiet(side, 5, 0.5), "a quiet point past wait_s fails at once")
+
+
+class TestTransientSidecar(LoopCase):
+    def test_sidecar_that_disappears_and_returns_is_not_a_new_round(self) -> None:
+        note = self.v.fixture()
+        ink = self.ink_path(note)
+        self.set_mtime(ink, at(-60))
+        sent = Sent()
+        self.watch(0, sent)
+        self.watch(20, sent)
+        held = ink.read_bytes()
+        ink.unlink()
+        self.watch(30, sent)
+        ink.write_bytes(held)
+        self.set_mtime(ink, at(35))
+        self.watch(40, sent)
+        self.assertEqual(self.watch(60, sent)["routed"], [])
+        self.assertEqual(len(sent.calls), 1)

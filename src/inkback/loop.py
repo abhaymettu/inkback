@@ -477,23 +477,42 @@ def _own_writes_file() -> Path:
     return pr.state_dir() / "own-writes.json"
 
 
-def own_write_sha(path: Path) -> str | None:
+def own_write(path: Path) -> dict:
+    """{"sha": ..., "from_fp": ...} for the last sidecar write inkback made at path, or {}."""
     try:
-        return json.loads(_own_writes_file().read_text(encoding="utf-8")).get(str(path))
+        v = json.loads(_own_writes_file().read_text(encoding="utf-8")).get(str(path.resolve()))
     except (OSError, ValueError, AttributeError):
-        return None
+        return {}
+    if isinstance(v, str):
+        return {"sha": v}
+    return v if isinstance(v, dict) else {}
 
 
-def record_own_write(path: Path) -> str:
+def own_write_sha(path: Path) -> str | None:
+    return own_write(path).get("sha")
+
+
+def record_own_write(path: Path, from_fp: str | None = None) -> str:
+    """Remember the bytes inkback just wrote, and the ink fingerprint they replaced: a re-anchor can re-hash a
+    stroke whose line was edited in place, and the watcher must not read that as new ink."""
     sha = hashlib.sha256(path.read_bytes()).hexdigest()
     try:
         d = json.loads(_own_writes_file().read_text(encoding="utf-8"))
         d = d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         d = {}
-    d[str(path)] = sha
+    d[str(path.resolve())] = {"sha": sha, "from_fp": from_fp}
     atomic_write(_own_writes_file(), json.dumps(d, indent=2, sort_keys=True) + "\n")
     return sha
+
+
+def _own_rewrite_of(path: Path, routed_fp: str | None) -> bool:
+    """True when the sidecar's bytes are inkback's own last write and that write started from routed ink."""
+    ow = own_write(path)
+    if not routed_fp or ow.get("from_fp") != routed_fp:
+        return False
+    raw = _raw(path)
+    return raw is not None and hashlib.sha256(raw).hexdigest() == ow.get("sha")
 
 
 def sidecar_quiet(path: Path, debounce_s: float, wait_s: float) -> bool:
@@ -580,7 +599,7 @@ def edit_note(vault: Path, rel: str, fn: Callable[[list[str]], list[str]], debou
             ed.write_ink(rel, json.dumps(new_data, ensure_ascii=False, separators=(",", ":")))
             report["sidecar_rewritten"] = True
             if side_path.is_file():
-                report["sidecar_sha256"] = record_own_write(side_path)
+                report["sidecar_sha256"] = record_own_write(side_path, ink_fingerprint(side_text or ""))
             final = new_data
         elif not unchanged:
             report["sidecar_skipped"] = "ink changed during the edit; anchors left to the plugin's hash search"
@@ -1225,6 +1244,8 @@ def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debou
             text = read_ink_text(ctx.editor, rel, p)
             fp = ink_fingerprint(text)
             e["stat"] = statkey
+            if fp is not None and fp != e.get("routed_fp") and _own_rewrite_of(p, e.get("routed_fp")):
+                e["routed_fp"] = fp  # inkback re-anchored ink that was already routed: not new ink
             if fp is None or fp == e.get("routed_fp"):
                 e.pop("pending_fp", None)
                 e.pop("pending_since", None)
@@ -1249,6 +1270,8 @@ def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debou
                 log_event({"event": "route-error", "note": rel, "error": str(err)})
                 continue
             e["routed_fp"] = fp
+            if _own_rewrite_of(p, fp):  # routing stamped the note and re-anchored the ink it just routed
+                e["routed_fp"] = ink_fingerprint(read_ink_text(ctx.editor, rel, p)) or fp
             e.pop("pending_fp", None)
             e.pop("pending_since", None)
             try:
@@ -1258,7 +1281,12 @@ def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debou
                 pass
             summary["routed"].append(rec)
         for side in [s for s in st["sidecars"] if s not in present]:
-            st["sidecars"].pop(side, None)
+            # keep what was routed: a file that sync removes for a moment and puts back is not new ink
+            kept = {k: v for k, v in st["sidecars"][side].items() if k == "routed_fp"}
+            if kept:
+                st["sidecars"][side] = kept
+            else:
+                st["sidecars"].pop(side, None)
         # one-tap approval: the footer box on a tracked note going from [ ] to [x]
         tracked = set(queued_notes(vault)) | {r for r, n in st["notes"].items() if n.get("status") in ("routed", "answered")}
         for rel in sorted(tracked):
