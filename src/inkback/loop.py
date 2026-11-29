@@ -30,6 +30,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Generator
 from pathlib import Path
@@ -147,9 +148,9 @@ else:
 
 
 @contextlib.contextmanager
-def state_lock() -> Generator[None]:
-    """Exclusive lock on $INKBACK_STATE/lock: flock on POSIX, msvcrt byte-range locking on Windows."""
-    p = pr.state_dir() / "lock"
+def state_lock(name: str = "lock") -> Generator[None]:
+    """Exclusive lock on $INKBACK_STATE/<name>: flock on POSIX, msvcrt byte-range locking on Windows."""
+    p = pr.state_dir() / name
     p.parent.mkdir(parents=True, exist_ok=True)
     with p.open("a+") as f:
         _lock(f)
@@ -178,7 +179,7 @@ note_key = pr.note_key
 def atomic_write(path: Path, text: str) -> None:
     """Temp file beside the target (dot-prefixed, so Obsidian Sync never picks it up), then os.replace."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.parent / f".{path.name}.inkback-tmp"
+    tmp = path.parent / f".{path.name}.{os.getpid()}-{threading.get_ident()}.inkback-tmp"  # unique per writer
     try:
         mode = path.stat().st_mode & 0o777
     except OSError:
@@ -502,13 +503,14 @@ def record_own_write(path: Path, from_fp: str | None = None) -> str:
     """Remember the bytes inkback just wrote, and the ink fingerprint they replaced: a re-anchor can re-hash a
     stroke whose line was edited in place, and the watcher must not read that as new ink."""
     sha = hashlib.sha256(path.read_bytes()).hexdigest()
-    try:
-        d = json.loads(_own_writes_file().read_text(encoding="utf-8"))
-        d = d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
-        d = {}
-    d[str(path.resolve())] = {"sha": sha, "from_fp": from_fp}
-    atomic_write(_own_writes_file(), json.dumps(d, indent=2, sort_keys=True) + "\n")
+    with state_lock("own-writes.lock"):  # read-modify-write; its own lock, so callers holding state_lock are fine
+        try:
+            d = json.loads(_own_writes_file().read_text(encoding="utf-8"))
+            d = d if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            d = {}
+        d[str(path.resolve())] = {"sha": sha, "from_fp": from_fp}
+        atomic_write(_own_writes_file(), json.dumps(d, indent=2, sort_keys=True) + "\n")
     return sha
 
 

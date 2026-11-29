@@ -442,3 +442,40 @@ class TestStrokeIdsMatchParseInk(LoopCase):
         d["strokes"] = [good, {**good, "id": "empty", "points": []}, dict(good)]
         text = json.dumps(d)
         self.assertEqual(rl.stroke_ids(text), [s.id for s in pr.parse_ink(text).strokes])
+
+
+class TestConcurrentWrites(LoopCase):
+    def test_atomic_write_from_many_threads_never_fails(self) -> None:
+        import threading
+        target = self.v.tmp / "shared.txt"
+        errors: list[BaseException] = []
+
+        def work(k: int) -> None:
+            try:
+                for i in range(40):
+                    rl.atomic_write(target, f"{k}:{i}\n")
+            except BaseException as e:  # noqa: BLE001
+                errors.append(e)
+
+        ts = [threading.Thread(target=work, args=(k,)) for k in range(8)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertEqual([f for f in target.parent.iterdir() if "inkback-tmp" in f.name], [])
+
+    def test_own_writes_from_many_threads_are_all_kept(self) -> None:
+        import threading
+        files = []
+        for k in range(12):
+            f = self.v.tmp / f"side{k}.json"
+            f.write_text(str(k))
+            files.append(f)
+        ts = [threading.Thread(target=rl.record_own_write, args=(f,)) for f in files]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+        for f in files:
+            self.assertIsNotNone(rl.own_write_sha(f), f.name)
