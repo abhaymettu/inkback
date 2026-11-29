@@ -54,6 +54,11 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--after-line", type=int, help="1-based line the reply is about (as in the PNG gutter)")
     rp.add_argument("--kind", default="answer", choices=list(loop.KINDS))
     rp.add_argument("--body", default="")
+    rp.add_argument("--body-file", help="read the body from a file ('-' for stdin)")
+    rp.add_argument("--stdin", action="store_true", help="read the body from stdin")
+    rp.add_argument("--batch-json", metavar="FILE",
+                    help="several replies in one atomic edit: a JSON list of {after_line, body, kind} ('-' for stdin)")
+    rp.add_argument("--dry-run", action="store_true", help="print the diff and the anchor check, write nothing")
     rp.add_argument("--round", type=int, dest="rnd")
     rp.add_argument("--author")
     rp.add_argument("--summary", help="one line for the footer's round entry")
@@ -67,6 +72,12 @@ def build_parser() -> argparse.ArgumentParser:
     apv.add_argument("--by", default="agent")
     apv.add_argument("--json", action="store_true")
     sub.add_parser("status", help="tracked notes, rounds and undelivered events").add_argument("--json", action="store_true")
+    sub.add_parser("mcp", help="run the MCP server on stdin/stdout (for Claude Code, Codex, Cursor, OpenCode, ...)")
+    sv = sub.add_parser("service", help="print a systemd user unit or a macOS LaunchAgent that runs `inkback watch`")
+    sv.add_argument("--kind", choices=["systemd", "launchd"], default="launchd" if sys.platform == "darwin" else "systemd")
+    sv.add_argument("--on-ink", action="append", metavar="CMD")
+    sv.add_argument("--webhook", action="append", metavar="URL")
+    sv.add_argument("--output", "-o", help="write here instead of stdout")
     cf = sub.add_parser("config", help="print the effective settings and the files they came from")
     cf.add_argument("--json", action="store_true")
     return ap
@@ -122,6 +133,20 @@ def _run(a: argparse.Namespace, ctx: loop.Context) -> int:
             for w in res["warnings"]:
                 print(f"warning: {w}")
         return 0
+    if a.cmd == "mcp":
+        from . import mcp
+
+        return mcp.serve(ctx)
+    if a.cmd == "service":
+        from . import service
+
+        text = service.render(a.kind, ctx, a.on_ink, a.webhook)
+        if a.output:
+            Path(a.output).expanduser().write_text(text, encoding="utf-8")
+            print(f"wrote {a.output}; {service.next_steps(a.kind, a.output)}", file=sys.stderr)
+        else:
+            print(text, end="")
+        return 0
     if a.cmd == "queue":
         res = core.queue(a.note, a.title, vault, owner=a.owner)
         print(f"{'queued' if res['added'] else 'already queued'}: {res['note']}"
@@ -160,14 +185,7 @@ def _run(a: argparse.Namespace, ctx: loop.Context) -> int:
     elif a.cmd == "watch":
         return _watch(a, ctx)
     elif a.cmd == "reply":
-        res = loop.reply(a.note, a.body, a.after_line, a.kind, a.rnd, a.author, a.summary, vault, wait_s=a.wait_s,
-                         footer=not a.no_footer, ctx=ctx)
-        if not _out(a, res):
-            at = res["inserted_at"]
-            print(f"replied on {res['note']} (r{res['round']})"
-                  + (f", callout at line {at}" if at else ", callout already there"))
-            print(loop.describe_check(res["check"]))
-        return 4 if res["check"]["displaced"] else 0
+        return _reply(a, ctx)
     elif a.cmd == "approve":
         res = loop.approve(a.note, a.archive_ink, a.msg, a.by, vault, ctx=ctx)
         if not _out(a, res):
@@ -185,6 +203,50 @@ def _run(a: argparse.Namespace, ctx: loop.Context) -> int:
                 if qn not in res["notes"]:
                     print(f"  {'queued':9} r0  {qn}")
     return 0
+
+
+def _read_arg(path: str) -> str:
+    return sys.stdin.read() if path == "-" else Path(path).expanduser().read_text(encoding="utf-8")
+
+
+def _reply(a: argparse.Namespace, ctx: loop.Context) -> int:
+    if a.batch_json:
+        try:
+            items = json.loads(_read_arg(a.batch_json))
+        except ValueError as e:
+            raise core.ReviewError(f"--batch-json: not valid JSON ({e})") from e
+        if isinstance(items, dict):
+            items = items.get("replies")
+        if not isinstance(items, list):
+            raise core.ReviewError("--batch-json: expected a list of {after_line, body, kind}")
+        default_kind = a.kind
+        items = [{**{"kind": default_kind}, **it} if isinstance(it, dict) else it for it in items]
+    else:
+        body = a.body
+        if a.stdin or a.body_file == "-":
+            body = sys.stdin.read()
+        elif a.body_file:
+            body = _read_arg(a.body_file)
+        if a.after_line is not None and not body.strip():
+            raise core.ReviewError("--body is empty")
+        items = [{"after_line": a.after_line, "body": body, "kind": a.kind}] if a.after_line is not None else []
+    res = loop.reply_many(a.note, items, a.rnd, a.author, a.summary, ctx.vault, wait_s=a.wait_s,
+                          footer=not a.no_footer, ctx=ctx, dry_run=a.dry_run)
+    if len(items) == 1:
+        res["inserted_at"] = res["replies"][0]["inserted_at"]
+    if not _out(a, res):
+        if a.dry_run:
+            print(res["diff"], end="")
+            print(f"dry run: {len(items)} repl{'y' if len(items) == 1 else 'ies'}, nothing written")
+        else:
+            for r in res["replies"]:
+                at = r["inserted_at"]
+                print(f"replied on {res['note']} (r{res['round']}) about line {r['after_line']}"
+                      + (f", callout at line {at}" if at else ", callout already there"))
+            if not items:
+                print(f"footer updated on {res['note']} (r{res['round']})")
+        print(loop.describe_check(res["check"]))
+    return 4 if res["check"]["displaced"] else 0
 
 
 def _watch(a: argparse.Namespace, ctx: loop.Context) -> int:
