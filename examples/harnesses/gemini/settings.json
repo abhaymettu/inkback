@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "inkback": {
+      "command": "inkback",
+      "args": ["mcp"],
+      "env": { "INKBACK_VAULT": "${HOME}/Notes" }
+    }
+  }
+}

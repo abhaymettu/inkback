@@ -203,6 +203,7 @@ class TestHarnessTemplates(unittest.TestCase):
             "cursor": json.loads((HARN / "cursor/mcp.json").read_text())["mcpServers"]["inkback"],
             "windsurf": json.loads((HARN / "windsurf/mcp_config.json").read_text())["mcpServers"]["inkback"],
             "zed": json.loads((HARN / "zed/settings.json").read_text())["context_servers"]["inkback"],
+            "gemini": json.loads((HARN / "gemini/settings.json").read_text())["mcpServers"]["inkback"],
             "opencode": json.loads((HARN / "opencode/opencode.json").read_text())["mcp"]["inkback"],
             "codex": tomllib.loads((HARN / "codex/config.toml").read_text())["mcp_servers"]["inkback"],
         }
