@@ -1189,6 +1189,7 @@ def render(
     screenshot: bool = True,
     page_h: float = PAGE_MAX_H,
     editor: Any = None,
+    fmt: str = "auto",
 ) -> dict:
     vault = vault or vault_root()
     editor = editor or default_editor(vault)

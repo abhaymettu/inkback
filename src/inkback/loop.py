@@ -431,8 +431,9 @@ def sidecar_quiet(path: Path, debounce_s: float, wait_s: float) -> bool:
 
 
 def edit_note(vault: Path, rel: str, fn: Callable[[list[str]], list[str]], debounce_s: float = DEFAULT_DEBOUNCE_S,
-              wait_s: float = DEFAULT_WAIT_S, editor: EditorAdapter | None = None) -> dict:
-    """Apply fn to the note's lines, write atomically, keep the ink anchored. Returns the anchor self-check."""
+              wait_s: float = DEFAULT_WAIT_S, editor: EditorAdapter | None = None, dry_run: bool = False) -> dict:
+    """Apply fn to the note's lines, write atomically, keep the ink anchored. Returns the anchor self-check.
+    With dry_run, nothing is written and the report carries a unified `diff` plus the check the edit would get."""
     ed = editor or get_editor(vault)
     old_text = ed.read_document(rel)
     lines, nl, trailing = split_note(old_text)
@@ -464,6 +465,15 @@ def edit_note(vault: Path, rel: str, fn: Callable[[list[str]], list[str]], debou
         mp = line_map(old_cm, new_cm)
         want_words = [mp[w] if 0 <= w < len(mp) else w for w in _word_lines(old_cm, data)]
         report["before"] = _counts(_resolve_all(old_cm, data))
+    if dry_run:
+        report["diff"] = "".join(difflib.unified_diff(old_text.splitlines(keepends=True), new_text.splitlines(keepends=True),
+                                                      f"a/{rel}", f"b/{rel}"))
+        final = new_data if new_data is not None else data
+        if final is not None:
+            after = _resolve_all(new_cm, final)
+            report.update(sidecar=str(side_path), anchors=len(after), after=_counts(after),
+                          displaced=sum(1 for (r, _), e in zip(after, expected) if r != e))
+        return report
     ed.write_document(rel, new_text)
     final = data
     if data is not None and new_data is not None and new_data != data:
@@ -596,38 +606,72 @@ def current_round(lines: list[str]) -> int:
 def reply(note: str | Path, body: str, after_line: int | None = None, kind: str = "answer", rnd: int | None = None,
           author: str | None = None, summary: str | None = None, vault: Path | None = None,
           now: _dt.datetime | None = None, debounce_s: float = DEFAULT_DEBOUNCE_S, wait_s: float | None = None,
-          footer: bool = True, ctx: Context | None = None) -> dict:
+          footer: bool = True, ctx: Context | None = None, dry_run: bool = False) -> dict:
+    """One callout under `after_line` (1-based, the round's PNG numbering). See reply_many for several at once."""
+    if after_line is not None and not body.strip():
+        raise pr.ReviewError("--body is empty")
+    items = [{"after_line": after_line, "body": body, "kind": kind}] if after_line is not None else []
+    res = reply_many(note, items, rnd, author, summary, vault, now, debounce_s, wait_s, footer, ctx, dry_run)
+    res["inserted_at"] = res["replies"][0]["inserted_at"] if res["replies"] else None
+    res["mapped_from"] = res["replies"][0]["mapped_from"] if res["replies"] else None
+    return res
+
+
+def reply_many(note: str | Path, replies: list[dict], rnd: int | None = None, author: str | None = None,
+               summary: str | None = None, vault: Path | None = None, now: _dt.datetime | None = None,
+               debounce_s: float = DEFAULT_DEBOUNCE_S, wait_s: float | None = None, footer: bool = True,
+               ctx: Context | None = None, dry_run: bool = False) -> dict:
+    """Insert several callouts in one atomic edit with one anchor rewrite and one check. Each reply is
+    {"after_line": N, "body": "...", "kind": "answer"}; N is the round's PNG line number. `dry_run` returns the
+    unified diff and writes nothing."""
     ctx = ctx or Context(vault)
     vault = ctx.vault
     cfg = ctx.config
     wait_s = cfg.wait_s if wait_s is None else wait_s
-    if kind not in KINDS:
-        raise pr.ReviewError(f"--kind must be one of {', '.join(KINDS)}")
-    if after_line is None and not summary:
+    items = []
+    for k, r in enumerate(replies):
+        if not isinstance(r, dict):
+            raise pr.ReviewError(f"reply {k + 1}: expected an object with after_line and body")
+        kind = r.get("kind") or "answer"
+        if kind not in KINDS:
+            raise pr.ReviewError(f"reply {k + 1}: kind must be one of {', '.join(KINDS)}")
+        n = r.get("after_line")
+        if isinstance(n, bool) or not isinstance(n, int):
+            raise pr.ReviewError(f"reply {k + 1}: after_line must be an integer")
+        body = str(r.get("body") or "")
+        if not body.strip():
+            raise pr.ReviewError(f"reply {k + 1}: body is empty")
+        items.append((k, n, body, kind))
+    if not items and not summary:
         raise pr.ReviewError("give --after-line N (with --body) or --summary")
-    if after_line is not None and not body.strip():
-        raise pr.ReviewError("--body is empty")
     rel = _note_rel(note, vault)
-    info: dict[str, Any] = {}
+    info: dict[str, Any] = {"replies": [None] * len(items)}
     known = load_state()["notes"].get(rel) or {}
 
     def fn(lines: list[str]) -> list[str]:
         r = rnd or current_round(lines) or 1
         info["round"] = r
         out = list(lines)
-        if after_line is not None:
-            snap = Path(str(known.get("round_dir") or "")) / SNAPSHOT
-            base = out
-            if known.get("round") == r and known.get("round_dir") and snap.is_file():
-                base, _, _ = split_note(snap.read_text(encoding="utf-8"))
-            if not 1 <= after_line <= max(len(base), 1):
-                raise pr.ReviewError(f"--after-line {after_line} is outside the note (1-{len(base)})")
-            target = after_line - 1
-            if base is not out:  # line numbers from the round's PNG: follow that line into the note as it is now
-                target = line_map(base, out)[target] if base else target
-                info["mapped_from"] = after_line
+        snap = Path(str(known.get("round_dir") or "")) / SNAPSHOT
+        base = out
+        if known.get("round") == r and known.get("round_dir") and snap.is_file():
+            base, _, _ = split_note(snap.read_text(encoding="utf-8"))
+        mp = line_map(base, out) if base is not out and base else None
+        planned = []
+        for k, n, body, kind in items:
+            if not 1 <= n <= max(len(base), 1):
+                raise pr.ReviewError(f"--after-line {n} is outside the note (1-{len(base)})")
+            target = mp[n - 1] if mp is not None else n - 1  # PNG numbering followed into the note as it is now
+            planned.append((target, k, n, body, kind))
+        done = []  # (k, at, size), bottom-up so earlier targets keep their index
+        for target, k, n, body, kind in sorted(planned, key=lambda t: (t[0], t[1]), reverse=True):
             block = callout_lines(kind, r, body, author, cfg.callout, cfg.callout_template)
-            out, info["inserted_at"] = ctx.editor.insert_reply(out, target, block)
+            before = len(out)
+            out, at = ctx.editor.insert_reply(out, target, block)
+            done.append((k, at, len(out) - before, n if mp is not None else None))
+        for idx, (k, at, _size, mapped) in enumerate(done):
+            final = None if at is None else at + sum(sz for (_, a2, sz, _) in done[idx + 1:] if a2 is not None and a2 <= at)
+            info["replies"][k] = {"after_line": items[k][1], "inserted_at": final, "mapped_from": mapped}
         status = fm_get(out).get("review_status")
         if footer:
             entry = f"- Round {r}: answered ({stamp(now)})" + (f": {summary.strip()}" if summary else "")
@@ -637,15 +681,18 @@ def reply(note: str | Path, body: str, after_line: int | None = None, kind: str 
             out = fm_set(out, {"review_status": "answered", "review_round": max(r, current_round(out))})
         return out
 
-    rep = edit_note(vault, rel, fn, debounce_s, wait_s, ctx.editor)
+    rep = edit_note(vault, rel, fn, debounce_s, wait_s, ctx.editor, dry_run=dry_run)
+    res = {"note": rel, "round": info.get("round"), "replies": info["replies"], "check": rep, "dry_run": dry_run}
+    if dry_run:
+        res["diff"] = rep.get("diff", "")
+        return res
     with state_lock():
         st = load_state()
         n = st["notes"].setdefault(rel, {})
         n.update(status="answered", round=info.get("round"), answered_at=(now or now_local()).isoformat(timespec="seconds"))
         save_state(st)
-    log_event({"event": "reply", "note": rel, "round": info.get("round"), "kind": kind, "check": rep})
-    return {"note": rel, "round": info.get("round"), "inserted_at": info.get("inserted_at"),
-            "mapped_from": info.get("mapped_from"), "check": rep}
+    log_event({"event": "reply", "note": rel, "round": info.get("round"), "replies": len(items), "check": rep})
+    return res
 
 
 def contains_block(lines: list[str], block: list[str]) -> bool:
