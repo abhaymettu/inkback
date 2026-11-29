@@ -49,7 +49,7 @@ class Vault:
     """A throwaway vault  with its own state dir."""
 
     def __init__(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="pr-test-"))
+        self.tmp = Path(tempfile.mkdtemp(prefix="pr-test-")).resolve()  # macOS: /var links to /private/var
         self.root = self.tmp / "vault"
         self.root.mkdir()
         self.state = self.tmp / "state"
