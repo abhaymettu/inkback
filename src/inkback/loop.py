@@ -782,6 +782,7 @@ def reply_many(note: str | Path, replies: list[dict], rnd: int | None = None, au
         for idx, (k, at, _size, mapped) in enumerate(done):
             final = None if at is None else at + sum(sz for (_, a2, sz, _) in done[idx + 1:] if a2 is not None and a2 <= at)
             info["replies"][k] = {"after_line": items[k][1], "inserted_at": final, "mapped_from": mapped}
+        mid = list(out)
         status = fm_get(out).get("review_status")
         if footer:
             entry = f"- Round {r}: answered ({stamp(now)})" + (f": {summary.strip()}" if summary else "")
@@ -789,6 +790,11 @@ def reply_many(note: str | Path, replies: list[dict], rnd: int | None = None, au
                                 approve_text=cfg.approve_text)
         if status != "approved":
             out = fm_set(out, {"review_status": "answered", "review_round": max(r, current_round(out))})
+        if out != mid:  # footer and frontmatter edits can shift the inserted blocks
+            m2 = line_map(mid, out)
+            for rep_info in info["replies"]:
+                if rep_info and rep_info["inserted_at"]:
+                    rep_info["inserted_at"] = m2[rep_info["inserted_at"] - 1] + 1
         return out
 
     rep = edit_note(vault, rel, fn, debounce_s, wait_s, ctx.editor, dry_run=dry_run, fmap=cfg.frontmatter)

@@ -958,6 +958,18 @@ class TestReplyInPlace(LoopCase):
         self.assertNotIn(b"\n", raw.replace(b"\r\n", b""), "every line ending is still CRLF")
         self.assertEqual(res["check"]["displaced"], 0)
 
+    def test_inserted_at_counts_frontmatter_the_reply_adds(self) -> None:
+        note = "plain.md"
+        self.v.write(note, f"# Plan\n\npara one\n\n{RISK}\n")
+        ink = json.loads(FIX_INK.read_text())
+        ink["strokes"] = []
+        self.v.write(f"{pr.DEFAULT_INK_FOLDER}/{note}.json", json.dumps(ink))
+        self.add_stroke(note, "s1", RISK)
+        res = rl.reply(note, "Dedupe first.", 5, vault=self.v.root, wait_s=0)
+        lines = self.lines(note)
+        self.assertEqual(lines[0], "---", "the reply added review keys in new frontmatter")
+        self.assertTrue(lines[res["inserted_at"] - 1].startswith("> [!"), lines[res["inserted_at"] - 1])
+
     def test_reply_is_idempotent_and_validates(self) -> None:
         note = self.v.fixture()
         rl.reply(note, "same", self.ln(note), vault=self.v.root, wait_s=0)
