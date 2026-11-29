@@ -92,7 +92,8 @@ class TestConfig(LoopCase):
         sub = self.v.root / "a" / "b"
         sub.mkdir(parents=True)
         c = cf.load(start=sub, env={})
-        self.assertEqual(c.vault, self.v.root)
+        assert c.vault is not None
+        self.assertEqual(c.vault.resolve(), self.v.root.resolve())  # macOS: /var is a link to /private/var
         self.assertEqual(c.editor, "markdown-sidecar")
 
     def test_bad_values_fail_with_file_and_key(self) -> None:
