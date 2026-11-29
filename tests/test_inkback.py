@@ -750,12 +750,16 @@ class TestEvents(LoopCase):
         watch(0)
         r = watch(20)
         self.assertFalse(r["routed"][0]["delivered"])
-        self.assertEqual(calls, ["a", "b", "b"], "first try, then one retry in the same pass")
+        self.assertEqual(calls, ["a", "b"], "a failure waits for the next pass")
         self.assertEqual([i["target"] for i in rl.load_state()["outbox"]], ["b"])
         r2 = watch(40)
         self.assertEqual((r2["routed"], r2["retried"]), ([], 1))
+        self.assertEqual(rl.load_state()["notes"][note]["delivered"], False)
+        r3 = watch(60)
+        self.assertEqual((r3["routed"], r3["retried"]), ([], 1))
         self.assertEqual(calls, ["a", "b", "b", "b"], "a success is never repeated")
         self.assertEqual(rl.load_state()["outbox"], [])
+        self.assertEqual(rl.load_state()["notes"][note]["delivered"], True, "a late delivery marks the round delivered")
         self.assertEqual(renders, [note], "retries reuse the rendered round")
 
     def test_undeliverable_event_is_dropped_after_max_attempts(self) -> None:

@@ -240,7 +240,10 @@ class HookSet:
         return event_name in getattr(self.get(target), "events", HOOK_EVENTS)
 
     def __call__(self, target: str, event: dict[str, Any]) -> bool:
-        return bool(self.get(target).send(event))
+        try:
+            return bool(self.get(target).send(event))
+        except Exception as e:  # a custom adapter that raises is a failed delivery
+            return _fail(target, f"{type(e).__name__}: {e}")
 
 
 def default_sender(target: str, event: dict[str, Any]) -> bool:

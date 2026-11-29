@@ -88,4 +88,4 @@ Inserting a callout above a stroke shifts every line below it, so an edit made w
 
 ## Retries
 
-An undelivered event stays in the outbox under its target string and is retried each pass, without re-rendering. After 40 attempts (about 10 minutes at the default interval) it is dropped and logged. Target strings are reversible: `https://...`, `file:<dir>`, `python:<module:function>`, `plugin:<name>`, or a shell command. A webhook's secret is looked up again from its `secret_env` at retry time and never written to state.
+An undelivered event stays in the outbox under its target string and is retried from the next pass on, once per pass, without re-rendering; a late success marks the round `delivered` in state. A hook that raises counts as a failed delivery. After 40 attempts (about 10 minutes at the default interval) it is dropped and logged. Target strings are reversible: `https://...`, `file:<dir>`, `python:<module:function>`, `plugin:<name>`, or a shell command. A webhook's secret is looked up again from its `secret_env` at retry time and never written to state.

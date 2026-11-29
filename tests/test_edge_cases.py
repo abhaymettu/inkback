@@ -374,3 +374,44 @@ class TestDryRunDisplaced(LoopCase):
             wet = rl.edit_note(self.v.root, note, edit, wait_s=0, debounce_s=0)
         self.assertGreater(wet["displaced"], 0)
         self.assertEqual(dry["displaced"], wet["displaced"])
+
+
+class TestDeliveryFailures(LoopCase):
+    def test_a_raising_hook_is_a_failed_delivery_queued_for_retry(self) -> None:
+        note = self.v.fixture()
+        self.set_mtime(self.ink_path(note), at(-60))
+        calls: list[int] = []
+
+        def sender(target: str, event: dict) -> bool:
+            calls.append(1)
+            if len(calls) < 3:
+                raise RuntimeError("network down")
+            return True
+
+        def watch(sec: float) -> dict:
+            from test_inkback import fake_renderer
+            return rl.watch_once(self.v.root, now=at(sec), sender=sender, renderer=fake_renderer, targets=["t"])
+
+        watch(0)
+        r = watch(20)
+        self.assertEqual(r["errors"], [])
+        self.assertEqual(len(r["routed"]), 1)
+        self.assertEqual(len(rl.load_state()["outbox"]), 1)
+        r2 = watch(40)  # the retry raises again: the watcher keeps going
+        self.assertEqual(r2["retried"], 1)
+        self.assertEqual(len(rl.load_state()["outbox"]), 1)
+        watch(60)
+        self.assertEqual(rl.load_state()["outbox"], [])
+        self.assertTrue(rl.load_state()["notes"][note]["delivered"])
+
+    def test_hookset_turns_an_adapter_exception_into_false(self) -> None:
+        from inkback.adapters.hooks import HookSet
+
+        class Boom:
+            target = "boom"
+            events = ("ink",)
+
+            def send(self, event: dict) -> bool:
+                raise RuntimeError("network down")
+
+        self.assertFalse(HookSet([Boom()])("boom", {"event": "ink", "id": "x"}))

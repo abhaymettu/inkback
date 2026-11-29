@@ -1016,11 +1016,21 @@ def targets_for(rel: str, event_name: str, targets: list[str], config: _config.C
     return [t for t in out if t not in hs.hooks or hs.wants(t, event_name)]
 
 
+def send_safely(sender: Sender, target: str, event: dict) -> bool:
+    """sender(target, event), with an exception counted as a failed delivery and logged."""
+    try:
+        return bool(sender(target, event))
+    except Exception as err:  # a custom hook that raises is a failed delivery, never a crashed pass
+        _hooks.last_error[target] = f"{type(err).__name__}: {err}"[-400:]
+        log_event({"event": "hook-error", "target": target, "id": event.get("id"), "error": str(err)})
+        return False
+
+
 def deliver(event: dict, targets: list[str], sender: Sender, st: dict) -> list[str]:
     """Send to every target; each failure goes to the outbox on its own, so a retry never repeats a success."""
     done = []
     for t in targets:
-        if sender(t, event):
+        if send_safely(sender, t, event):
             done.append(t)
         else:
             st["outbox"].append({"id": event["id"], "target": t, "event": event, "attempts": 1})
@@ -1255,6 +1265,7 @@ def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debou
         return summary
     with state_lock():
         st = load_state()
+        queued_before = len(st["outbox"])
         present = set()
         for cand in ctx.editor.list_ink_candidates():
             p, side, rel = cand.sidecar, cand.key, cand.note
@@ -1335,11 +1346,13 @@ def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debou
             _event_approved(vault, rel, rec, sender, st, targets, ctx)
             summary["approved"].append(rec)
         if not dry_run:
-            keep = []
-            for item in st["outbox"]:
+            keep = st["outbox"][queued_before:]  # queued in this pass: first retry is next pass
+            late: set[str] = set()
+            for item in st["outbox"][:queued_before]:
                 summary["retried"] += 1
-                if sender(item["target"], item["event"]):
+                if send_safely(sender, item["target"], item["event"]):
                     log_event({"event": "delivered-late", "id": item["id"], "attempts": item["attempts"] + 1})
+                    late.add(item["id"])
                     continue
                 item["attempts"] += 1
                 if item["attempts"] >= MAX_ATTEMPTS:
@@ -1347,6 +1360,11 @@ def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debou
                     continue
                 keep.append(item)
             st["outbox"] = keep
+            waiting = {i["id"] for i in keep}
+            for rel, n in st["notes"].items():
+                eid = f"inkback:{note_key(rel)}:r{n.get('round')}"
+                if n.get("delivered") is False and eid in late and eid not in waiting:
+                    n["delivered"] = True
             st["last_pass"] = now.isoformat(timespec="seconds")
             save_state(st)
     return summary
