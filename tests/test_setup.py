@@ -192,7 +192,7 @@ class TestPortability(VaultCase):
         shell = self.fake_exe(local / "ms-playwright/chromium_headless_shell-1200/chrome-win/chrome-headless-shell.exe")
         env = {"LOCALAPPDATA": str(local)}
         with mock.patch.dict(pr.os.environ, env, clear=True), mock.patch.object(pr, "HOME", self.v.tmp / "home"), \
-                mock.patch.object(pr.shutil, "which", return_value=None):
+                mock.patch.object(pr.shutil, "which", return_value=None), mock.patch.object(pr, "MAC_APPS", ()):
             self.assertEqual(pr.find_chrome(), str(shell))
             shell.unlink()
             edge = self.fake_exe(self.v.tmp / "PF" / "Microsoft/Edge/Application/msedge.exe")

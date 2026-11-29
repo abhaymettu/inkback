@@ -766,6 +766,10 @@ def doc_body_html(doc: Doc, left: float, top: float) -> str:
     )
 
 
+MAC_APPS = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium")
+
+
 def find_chrome() -> str | None:
     env = os.environ.get("INKBACK_CHROME")
     if env:
@@ -784,8 +788,7 @@ def find_chrome() -> str | None:
             cands += sorted(cache.glob("chromium-*/chrome-linux*/chrome"), reverse=True)
             cands += sorted(cache.glob("chromium-*/chrome-mac*/Chromium.app/Contents/MacOS/Chromium"), reverse=True)
             cands += sorted(cache.glob("chromium-*/chrome-win*/chrome.exe"), reverse=True)
-    cands += [Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
-              Path("/Applications/Chromium.app/Contents/MacOS/Chromium")]
+    cands += [Path(p) for p in MAC_APPS]
     for base in (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)"), local):
         if base:
             cands += [Path(base) / "Google/Chrome/Application/chrome.exe",
