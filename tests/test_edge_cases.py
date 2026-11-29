@@ -433,3 +433,12 @@ class TestApproveBox(LoopCase):
         p.write_text(text.replace("- [ ] Approve", "- [x] Approve", 1))  # the reviewer ticks the box
         r = self.watch(60, sent)
         self.assertEqual([a["note"] for a in r["approved"]], [note], r)
+
+
+class TestStrokeIdsMatchParseInk(LoopCase):
+    def test_empty_and_duplicate_strokes_are_counted_like_the_render(self) -> None:
+        d = json.loads(FIX_INK.read_text())
+        good = d["strokes"][0]
+        d["strokes"] = [good, {**good, "id": "empty", "points": []}, dict(good)]
+        text = json.dumps(d)
+        self.assertEqual(rl.stroke_ids(text), [s.id for s in pr.parse_ink(text).strokes])

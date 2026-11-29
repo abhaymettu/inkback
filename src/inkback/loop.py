@@ -1079,10 +1079,10 @@ def ink_fingerprint(text: str) -> str | None:
 
 
 def stroke_ids(text: str) -> list[str]:
+    """Stroke ids as the render sees them (parse_ink: unusable strokes dropped, duplicate ids made unique)."""
     try:
-        d = json.loads(text)
-        return [str(s.get("id")) for s in _items(d, "strokes") if isinstance(s, dict)]
-    except (ValueError, AttributeError):
+        return [s.id for s in pr.parse_ink(text).strokes]
+    except (ValueError, AttributeError, TypeError):
         return []
 
 
