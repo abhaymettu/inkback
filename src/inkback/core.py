@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1705,7 +1706,7 @@ def render(
                     raise ReviewError(f"crop screenshot failed for cluster c{ci + 1}: {r.stderr.strip()[-400:]}")
                 crop_files.append(str(png))
         aj = out / f"{slug}.anchored.json"
-        aj.write_text(json.dumps(anchored, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        atomic_write(aj, json.dumps(anchored, indent=2, ensure_ascii=False) + "\n")
     return {"anchored": str(aj), "pngs": pngs, "svgs": svgs, "crops": crop_files, "pages": len(pages),
             "clusters": len(clusters), "new_clusters": sum(1 for c in clusters if c["new"]), "strokes": len(ink.strokes),
             "layout_engine": engine, "sidecar_exists": side_text is not None, "malformed": ink.malformed, "out": str(out)}
@@ -1792,6 +1793,27 @@ def mark_seen(notes: list[str], vault: Path | None = None, editor: Any = None) -
 # ---------------------------------------------------------------------------------------------
 
 REVIEW_DIR = "Review"
+def atomic_write(path: Path, text: str) -> None:
+    """Temp file beside the target (dot-prefixed, so Obsidian Sync never picks it up), then os.replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.parent / f".{path.name}.{os.getpid()}-{threading.get_ident()}.inkback-tmp"  # unique per writer
+    try:
+        mode = path.stat().st_mode & 0o777
+    except OSError:
+        mode = None
+    with tmp.open("w", encoding="utf-8", newline="") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    if mode is not None:
+        os.chmod(tmp, mode)
+    try:
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
 QUEUE_NOTE = "Review-Queue.md"
 QUEUE_HEADER = """---
 tags: [review-queue]
@@ -1847,7 +1869,7 @@ def queue(note: str | Path, title: str | None = None, vault: Path | None = None,
         text = text.rstrip("\n") + "\n\n" + marker
     i = text.index(marker) + len(marker)
     text = text[:i] + entry + text[i:]
-    qp.write_text(text, encoding="utf-8")
+    atomic_write(qp, text)
     return {"note": rel, "queue": qp.relative_to(vault).as_posix(), "copied": copied, "added": True}
 
 

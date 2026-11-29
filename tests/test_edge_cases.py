@@ -6,16 +6,18 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 import time
 from pathlib import Path
 from unittest import mock
 
-from test_inkback import FIX_INK, FIX_MD, LR, RISK, LoopCase, Sent, at
+from test_inkback import FIX_INK, FIX_MD, LR, RISK, LoopCase, Sent, VaultCase, at
 
 import inkback
 import inkback.core as pr
 import inkback.loop as rl
 from inkback import config as cf
+from inkback import scaffold
 
 
 class TestInkDuringQuietWait(LoopCase):
@@ -570,3 +572,49 @@ class TestChromeStallsAfterWriting(LoopCase):
         args = args_file.read_text()
         self.assertIn("--use-mock-keychain", args, "a fresh profile on macOS must not wait on the keychain")
         self.assertIn("--password-store=basic", args)
+
+
+class TestInterruptedWritesKeepFiles(VaultCase):
+    """A crash between truncate and the last byte must never leave a half-written queue note, harness config,
+    or inkback.toml: each goes through a temp file and os.replace, and a failed replace leaves no temp behind."""
+
+    def _failing_replace(self, name: str):  # noqa: ANN202
+        real = os.replace
+
+        def replace(src: str | os.PathLike[str], dst: str | os.PathLike[str]) -> None:
+            if Path(dst).name == name:
+                raise OSError("disk full")
+            real(src, dst)
+
+        return mock.patch("os.replace", replace)
+
+    def _no_temp_left(self, folder: Path) -> None:
+        self.assertEqual([p.name for p in folder.iterdir() if p.name.endswith(".inkback-tmp")], [])
+
+    def test_queue_note_survives_a_failed_write(self) -> None:
+        self.v.write("a.md", "# A\n\nbody\n")
+        pr.queue("a.md", vault=self.v.root)
+        qp = self.v.root / pr.REVIEW_DIR / pr.QUEUE_NOTE
+        before = qp.read_text()
+        self.v.write("b.md", "# B\n\nbody\n")
+        with self._failing_replace(pr.QUEUE_NOTE), self.assertRaises(OSError):
+            pr.queue("b.md", vault=self.v.root)
+        self.assertEqual(qp.read_text(), before)
+        self._no_temp_left(qp.parent)
+
+    def test_harness_config_survives_a_failed_write(self) -> None:
+        mcp = self.v.root / ".mcp.json"
+        mcp.write_text('{"mcpServers": {"other": {"command": "x"}}}\n')
+        with self._failing_replace(".mcp.json"), self.assertRaises(OSError):
+            scaffold.register("claude-code", self.v.root, self.v.root, ["inkback", "mcp"])
+        self.assertEqual(json.loads(mcp.read_text()), {"mcpServers": {"other": {"command": "x"}}})
+        self._no_temp_left(self.v.root)
+
+    def test_inkback_toml_survives_a_failed_forced_write(self) -> None:
+        scaffold.init(self.v.root, self.v.root)
+        cfg = self.v.root / "inkback.toml"
+        before = cfg.read_text()
+        with self._failing_replace("inkback.toml"), self.assertRaises(OSError):
+            scaffold.init(self.v.root, self.v.root, "markdown-sidecar", force=True)
+        self.assertEqual(cfg.read_text(), before)
+        self._no_temp_left(self.v.root)

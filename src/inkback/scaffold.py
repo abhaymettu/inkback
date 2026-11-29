@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .core import ReviewError
+from .core import ReviewError, atomic_write
 
 
 @dataclass(frozen=True)
@@ -92,8 +92,7 @@ def register(name: str, root: Path, vault: Path, argv: list[str] | None = None) 
     existed = "inkback" in servers
     servers["inkback"] = h.entry(argv or mcp_argv(), str(vault))
     data[h.key] = servers
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    atomic_write(path, json.dumps(data, indent=2) + "\n")
     return {"harness": name, "path": str(path), "written": True, "replaced": existed}
 
 
@@ -163,7 +162,7 @@ def init(root: Path, vault: Path, editor: str = "pencil-layer", harnesses: list[
     existed = cfg.exists()
     if not existed or force:
         rel = "." if vault.resolve() == root.resolve() else str(vault)
-        cfg.write_text(config_text(rel, editor, hooks, webhooks, render_format), encoding="utf-8")
+        atomic_write(cfg, config_text(rel, editor, hooks, webhooks, render_format))
     return {
         "config": str(cfg),
         "config_written": not existed or force,

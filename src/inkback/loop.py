@@ -30,7 +30,6 @@ import os
 import re
 import subprocess
 import sys
-import threading
 import time
 from collections.abc import Callable, Generator
 from pathlib import Path
@@ -176,21 +175,7 @@ def note_ext(editor: Any) -> str:
 note_key = pr.note_key
 
 
-def atomic_write(path: Path, text: str) -> None:
-    """Temp file beside the target (dot-prefixed, so Obsidian Sync never picks it up), then os.replace."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.parent / f".{path.name}.{os.getpid()}-{threading.get_ident()}.inkback-tmp"  # unique per writer
-    try:
-        mode = path.stat().st_mode & 0o777
-    except OSError:
-        mode = None
-    with tmp.open("w", encoding="utf-8", newline="") as f:
-        f.write(text)
-        f.flush()
-        os.fsync(f.fileno())
-    if mode is not None:
-        os.chmod(tmp, mode)
-    os.replace(tmp, path)
+atomic_write = pr.atomic_write
 
 
 # ---------------------------------------------------------------------------------------------
