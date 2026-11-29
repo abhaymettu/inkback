@@ -58,6 +58,36 @@ class Route:
     hooks: tuple[str, ...] | None = None
 
 
+REVIEW_STATUSES = ("waiting_for_ink", "routed", "answered", "approved")
+_FM_NAME = re.compile(r"^[A-Za-z_][\w-]*$")
+
+
+@dataclass(frozen=True)
+class FrontmatterMap:
+    """Where the review state lives in note frontmatter: the names of the three keys, and the stored text of each
+    status. inkback works on the canonical names (review_status, review_round, review_owner) and translates at the
+    note boundary, renaming a key on its own line, so the line count and every ink anchor are unaffected."""
+
+    status: str = "review_status"
+    round: str = "review_round"
+    owner: str = "review_owner"
+    status_values: tuple[tuple[str, str], ...] = ()  # (canonical status, stored text)
+
+    @property
+    def is_default(self) -> bool:
+        return self == FrontmatterMap()
+
+    def key(self, canonical: str) -> str:
+        """The configured name for review_status, review_round or review_owner."""
+        return getattr(self, canonical.removeprefix("review_"))
+
+    def store(self, status: str) -> str:
+        return dict(self.status_values).get(status, status)
+
+    def canonical(self, stored: str) -> str:
+        return {v: k for k, v in self.status_values}.get(stored, stored)
+
+
 @dataclass(frozen=True)
 class Config:
     vault: Path | None = None
@@ -76,6 +106,7 @@ class Config:
     render_format: str = "auto"
     render_layout: str = "auto"
     render_crops: bool = False
+    frontmatter: FrontmatterMap = field(default_factory=FrontmatterMap)
     hooks: tuple[HookSpec, ...] = ()
     routes: tuple[Route, ...] = ()
     sources: tuple[str, ...] = ()
@@ -159,7 +190,7 @@ def find_project_config(start: Path | None = None, vault: Path | None = None) ->
 # parsing
 # ---------------------------------------------------------------------------------------------
 
-_TOP = {"vault", "editor", "watch", "reply", "prompt", "approve", "render", "hooks", "routes"}
+_TOP = {"vault", "editor", "watch", "reply", "prompt", "approve", "render", "frontmatter", "hooks", "routes"}
 _SECTIONS = {
     "editor": {"name", "options"},
     "watch": {"debounce_s", "interval_s", "include", "exclude"},
@@ -167,6 +198,7 @@ _SECTIONS = {
     "prompt": {"template"},
     "approve": {"text", "archive_dir"},
     "render": {"format", "layout", "crops"},
+    "frontmatter": {"status", "round", "owner", "status_values"},
 }
 _HOOK_KEYS = {"type", "name", "command", "url", "secret_env", "headers", "dir", "entry", "timeout_s", "events"}
 _ROUTE_KEYS = {"glob", "owner", "hooks"}
@@ -227,6 +259,33 @@ def _hook(src: str, i: int, raw: Any, base: Path, warn: list[str]) -> HookSpec:
         headers=dict(headers), dir=str(_path(base, raw["dir"])) if t == "file" else None, entry=raw.get("entry"),
         timeout_s=_num(where, "timeout_s", raw["timeout_s"]) if "timeout_s" in raw else None, events=events,
     )
+
+
+def _frontmatter(src: str, raw: dict, cur: FrontmatterMap) -> FrontmatterMap:
+    names = {}
+    for k in ("status", "round", "owner"):
+        if k in raw:
+            v = _str(src, f"frontmatter.{k}", raw[k]).strip()
+            if not _FM_NAME.match(v):
+                raise ConfigError(f"{src}: frontmatter.{k} must be a YAML key (letters, digits, _ or -), got {v!r}")
+            names[k] = v
+    values = dict(cur.status_values)
+    sv = raw.get("status_values")
+    if sv is not None:
+        if not isinstance(sv, dict):
+            raise ConfigError(f"{src}: [frontmatter.status_values] must be a table")
+        for k, v in sv.items():
+            if k not in REVIEW_STATUSES:
+                raise ConfigError(f"{src}: frontmatter.status_values.{k}: not a status ({', '.join(REVIEW_STATUSES)})")
+            values[k] = _str(src, f"frontmatter.status_values.{k}", v).strip()
+    out = replace(cur, **names, status_values=tuple(sorted(values.items())))
+    keys = [out.status, out.round, out.owner]
+    if len(set(keys)) != 3:
+        raise ConfigError(f"{src}: frontmatter.status, round and owner must be three different keys, got {keys}")
+    stored = [out.store(s) for s in REVIEW_STATUSES]
+    if len(set(stored)) != len(stored):
+        raise ConfigError(f"{src}: frontmatter.status_values must give each status its own text, got {stored}")
+    return out
 
 
 def parse(data: dict[str, Any], src: str, base: Path, cfg: Config | None = None) -> Config:
@@ -293,6 +352,9 @@ def parse(data: dict[str, Any], src: str, base: Path, cfg: Config | None = None)
         if not isinstance(rd["crops"], bool):
             raise ConfigError(f"{src}: render.crops must be true or false, got {rd['crops']!r}")
         upd["render_crops"] = rd["crops"]
+    fmt = data.get("frontmatter") or {}
+    if fmt:
+        upd["frontmatter"] = _frontmatter(src, fmt, cfg.frontmatter)
     if "hooks" in data:
         if not isinstance(data["hooks"], list):
             raise ConfigError(f"{src}: hooks must be an array of tables ([[hooks]])")

@@ -286,7 +286,8 @@ class Server:
         return self.result({"pending": rows})
 
     def t_queue(self, a: dict) -> dict:
-        return self.result(core.queue(a["note"], a.get("title"), self.ctx.vault, owner=a.get("owner")))
+        return self.result(core.queue(a["note"], a.get("title"), self.ctx.vault, owner=a.get("owner"),
+                                      fmap=self.ctx.config.frontmatter))
 
     def t_render(self, a: dict) -> dict:
         cfg = self.ctx.config

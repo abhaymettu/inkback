@@ -263,6 +263,57 @@ def fm_set(lines: list[str], updates: dict[str, Any]) -> list[str]:
     return out[:end] + missing + out[end:]
 
 
+REVIEW_KEYS = ("review_status", "review_round", "review_owner")
+_LITERAL = "inkback-literal-"  # hides a note's own review_* key while a mapping is active, restored on write
+
+
+def _rekey(lines: list[str], fmap: _config.FrontmatterMap | None, to_canonical: bool) -> list[str]:
+    if fmap is None or fmap.is_default:
+        return lines
+    r = frontmatter_range(lines)
+    if not r:
+        return lines
+    names = {c: fmap.key(c) for c in REVIEW_KEYS}
+    rename = {v: k for k, v in names.items()} if to_canonical else names
+    out = list(lines)
+    for i in range(r[0] + 1, r[1]):
+        m = FM_KEY.match(out[i])
+        if not m:
+            continue
+        if m.group(1) not in rename:
+            if to_canonical and m.group(1) in REVIEW_KEYS:
+                out[i] = _LITERAL + out[i]
+            elif not to_canonical and m.group(1).startswith(_LITERAL):
+                out[i] = out[i][len(_LITERAL):]
+            continue
+        dst = rename[m.group(1)]
+        if (dst if to_canonical else m.group(1)) == "review_status":
+            v = (m.group(2) or "").strip()
+            v = v[1:-1] if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'" else v
+            nv = fmap.canonical(v) if to_canonical else fmap.store(v)
+            if nv != v:
+                out[i] = f"{dst}: {_fm_value(nv)}"
+                continue
+        out[i] = dst + out[i][m.end(1):]
+    return out
+
+
+def to_canonical(lines: list[str], fmap: _config.FrontmatterMap | None) -> list[str]:
+    """The note's lines with the configured review keys and status texts under inkback's canonical names
+    (review_status, review_round, review_owner). Same line count; identity under the default mapping."""
+    return _rekey(lines, fmap, True)
+
+
+def from_canonical(lines: list[str], fmap: _config.FrontmatterMap | None) -> list[str]:
+    """Inverse of to_canonical: canonical review keys and statuses back to the configured names."""
+    return _rekey(lines, fmap, False)
+
+
+def fm_review(lines: list[str], fmap: _config.FrontmatterMap | None = None) -> dict[str, str]:
+    """Frontmatter with the review keys under their canonical names."""
+    return fm_get(to_canonical(lines, fmap))
+
+
 def footer_range(lines: list[str]) -> tuple[int, int] | None:
     """(heading index, end exclusive) of the `## Review status` section, the last one in the note."""
     idx = None
@@ -465,13 +516,15 @@ def _raw(path: Path) -> bytes | None:
 
 
 def edit_note(vault: Path, rel: str, fn: Callable[[list[str]], list[str]], debounce_s: float = DEFAULT_DEBOUNCE_S,
-              wait_s: float = DEFAULT_WAIT_S, editor: EditorAdapter | None = None, dry_run: bool = False) -> dict:
+              wait_s: float = DEFAULT_WAIT_S, editor: EditorAdapter | None = None, dry_run: bool = False,
+              fmap: _config.FrontmatterMap | None = None) -> dict:
     """Apply fn to the note's lines, write atomically, keep the ink anchored. Returns the anchor self-check.
+    fn sees the review keys under their canonical names (see to_canonical); `fmap` maps them back on write.
     With dry_run, nothing is written and the report carries a unified `diff` plus the check the edit would get."""
     ed = editor or get_editor(vault)
     old_text = ed.read_document(rel)
     lines, nl, trailing = split_note(old_text)
-    new_lines = fn(list(lines))
+    new_lines = from_canonical(fn(to_canonical(list(lines), fmap)), fmap)
     new_text = join_note(new_lines, nl, trailing)
     report: dict[str, Any] = {"note": rel, "changed": new_text != old_text, "sidecar": None, "anchors": 0,
                               "before": {}, "after": {}, "displaced": 0, "sidecar_rewritten": False}
@@ -698,6 +751,7 @@ def reply_many(note: str | Path, replies: list[dict], rnd: int | None = None, au
         base = out
         if known.get("round") == r and known.get("round_dir") and snap.is_file():
             base, _, _ = split_note(snap.read_text(encoding="utf-8"))
+            base = to_canonical(base, cfg.frontmatter)
         mp = line_map(base, out) if base is not out and base else None
         planned = []
         for k, n, body, kind in items:
@@ -723,7 +777,7 @@ def reply_many(note: str | Path, replies: list[dict], rnd: int | None = None, au
             out = fm_set(out, {"review_status": "answered", "review_round": max(r, current_round(out))})
         return out
 
-    rep = edit_note(vault, rel, fn, debounce_s, wait_s, ctx.editor, dry_run=dry_run)
+    rep = edit_note(vault, rel, fn, debounce_s, wait_s, ctx.editor, dry_run=dry_run, fmap=cfg.frontmatter)
     res = {"note": rel, "round": info.get("round"), "replies": info["replies"], "check": rep, "dry_run": dry_run}
     if dry_run:
         res["diff"] = rep.get("diff", "")
@@ -765,7 +819,7 @@ def approve(note: str | Path, archive_ink: bool = False, msg: str | None = None,
         entry = f"- Approved ({stamp(now)}, {by})" + (f": {msg.strip()}" if msg else "")
         return ctx.editor.approve_document(lines, entry, ctx.config.approve_text)
 
-    rep = edit_note(vault, rel, fn, debounce_s, wait_s, ctx.editor)
+    rep = edit_note(vault, rel, fn, debounce_s, wait_s, ctx.editor, fmap=ctx.config.frontmatter)
     queue_ticked = tick_queue_entry(vault, rel, now)
     if st is None:
         with state_lock():
@@ -1049,6 +1103,7 @@ def route(vault: Path, rel: str, side_text: str, st: dict, now: _dt.datetime, se
           targets: list[str], ctx: Context | None = None) -> dict:
     ctx = ctx or Context(vault)
     lines, _, _ = split_note(ctx.editor.read_document(rel))
+    lines = to_canonical(lines, ctx.config.frontmatter)
     fm = fm_get(lines)
     rt = ctx.config.route_for(rel)
     owner = fm.get("review_owner") or (rt.owner if rt else None) or None
@@ -1057,7 +1112,7 @@ def route(vault: Path, rel: str, side_text: str, st: dict, now: _dt.datetime, se
     out = pr.state_dir() / "rounds" / note_key(rel) / f"r{rnd}"
     # stamp first, so the PNG's line numbers are the note's numbers when the agent reads them
     rep = edit_note(vault, rel, lambda ls: fm_set(ls, {"review_status": "routed", "review_round": rnd}), wait_s=0,
-                    editor=ctx.editor)
+                    editor=ctx.editor, fmap=ctx.config.frontmatter)
     out.mkdir(parents=True, exist_ok=True)
     atomic_write(out / SNAPSHOT, ctx.editor.read_document(rel))
     ids = stroke_ids(side_text)
@@ -1098,7 +1153,7 @@ def _event_approved(vault: Path, rel: str, rec: dict, sender: Sender, st: dict, 
                     ctx: Context | None = None) -> bool:
     ctx = ctx or Context(vault)
     lines, _, _ = split_note(ctx.editor.read_document(rel))
-    fm = fm_get(lines)
+    fm = fm_review(lines, ctx.config.frontmatter)
     rt = ctx.config.route_for(rel)
     event = {
         "event": "approved", "id": f"inkback:{note_key(rel)}:approved:r{rec['round']}", "vault": str(vault),
@@ -1189,7 +1244,8 @@ def watch_once(vault: Path | None = None, now: _dt.datetime | None = None, debou
             if not p.is_file():
                 continue
             lines, _, _ = split_note(p.read_text(encoding="utf-8", errors="replace"))
-            if fm_get(lines).get("review_status") != "answered" or checkbox_state(lines, cfg.approve_text) is not True:
+            if fm_review(lines, cfg.frontmatter).get("review_status") != "answered" \
+                    or checkbox_state(lines, cfg.approve_text) is not True:
                 continue
             if dry_run:
                 summary["approved"].append({"note": rel, "dry_run": True})

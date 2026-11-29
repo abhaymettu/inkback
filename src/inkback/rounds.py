@@ -99,7 +99,7 @@ def inspect(note: str | Path, ctx: loop.Context | None = None) -> dict:
         lines, _, _ = loop.split_note(text)
     else:
         problems.append(f"note not found: {note_path}")
-    fm = loop.fm_get(lines)
+    fm = loop.fm_review(lines, cfg.frontmatter)
     rt = cfg.route_for(rel)
     if not cfg.wants(rel):
         problems.append("excluded by [watch] include/exclude; the watcher skips it")
@@ -143,7 +143,7 @@ def inspect(note: str | Path, ctx: loop.Context | None = None) -> dict:
     return {
         "note": rel, "note_path": str(note_path), "note_exists": note_path.is_file(), "editor": ctx.editor.name,
         "included": cfg.wants(rel),
-        "frontmatter": {k: fm[k] for k in ("review_status", "review_round", "review_owner") if k in fm},
+        "frontmatter": {k: fm[k] for k in loop.REVIEW_KEYS if k in fm},
         "owner": fm.get("review_owner") or (rt.owner if rt else None) or None,
         "route": rt.glob if rt else None,
         "approve_box": loop.checkbox_state(lines, cfg.approve_text) if lines else None,

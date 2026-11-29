@@ -1742,7 +1742,7 @@ Plans waiting for Apple Pencil review. Open one, mark it up with Pencil Layer, a
 
 
 def queue(note: str | Path, title: str | None = None, vault: Path | None = None, now: _dt.datetime | None = None,
-          owner: str | None = None) -> dict:
+          owner: str | None = None, fmap: Any = None) -> dict:
     vault = vault or vault_root()
     src = Path(note).expanduser()
     review = vault / REVIEW_DIR
@@ -1754,7 +1754,7 @@ def queue(note: str | Path, title: str | None = None, vault: Path | None = None,
         if not src.is_file():
             raise
         dest = review / src.name
-        if dest.exists() and _without_review_keys(dest.read_text(encoding="utf-8")) != src.read_text(encoding="utf-8"):
+        if dest.exists() and _without_review_keys(dest.read_text(encoding="utf-8"), fmap) != src.read_text(encoding="utf-8"):
             stamp = (now or _dt.datetime.now()).strftime("%Y%m%d-%H%M")
             dest = review / f"{src.stem} {stamp}{src.suffix}"
         if not dest.exists():
@@ -1763,7 +1763,7 @@ def queue(note: str | Path, title: str | None = None, vault: Path | None = None,
         copied = True
     if not rel.endswith(".md"):
         raise ReviewError(f"{rel} is not a Markdown note")
-    stamp_review_frontmatter(vault, rel, owner)
+    stamp_review_frontmatter(vault, rel, owner, fmap)
     qp = review / QUEUE_NOTE
     text = qp.read_text(encoding="utf-8") if qp.is_file() else QUEUE_HEADER
     link_target = rel[:-3]
@@ -1781,21 +1781,23 @@ def queue(note: str | Path, title: str | None = None, vault: Path | None = None,
     return {"note": rel, "queue": qp.relative_to(vault).as_posix(), "copied": copied, "added": True}
 
 
-def _without_review_keys(text: str) -> str:
-    """The note as it was before stamp_review_frontmatter (review_* keys out, an emptied frontmatter dropped)."""
+def _without_review_keys(text: str, fmap: Any = None) -> str:
+    """The note as it was before stamp_review_frontmatter (review keys out, an emptied frontmatter dropped)."""
     from . import loop as rl
 
     lines, nl, trailing = rl.split_note(text)
     fm = rl.frontmatter_range(lines)
     if not fm:
         return text
-    keep = [t for t in lines[fm[0] + 1: fm[1]] if not re.match(r"^review_(owner|status|round):", t)]
+    canon = rl.to_canonical(lines, fmap)
+    keep = [t for t, c in zip(lines[fm[0] + 1: fm[1]], canon[fm[0] + 1: fm[1]])
+            if not re.match(r"^review_(owner|status|round):", c)]
     body = lines[fm[1] + 1:]
     out = (["---", *keep, lines[fm[1]]] if keep else []) + body
     return rl.join_note(out, nl, trailing)
 
 
-def stamp_review_frontmatter(vault: Path, rel: str, owner: str | None) -> dict:
+def stamp_review_frontmatter(vault: Path, rel: str, owner: str | None, fmap: Any = None) -> dict:
     """review_status / review_round / review_owner; an existing round and a live status are kept."""
     from . import loop as rl
 
@@ -1809,4 +1811,4 @@ def stamp_review_frontmatter(vault: Path, rel: str, owner: str | None) -> dict:
             upd["review_round"] = 0
         return rl.fm_set(lines, upd)
 
-    return rl.edit_note(vault, rel, fn, wait_s=0)
+    return rl.edit_note(vault, rel, fn, wait_s=0, fmap=fmap)

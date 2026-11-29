@@ -96,6 +96,27 @@ Variables: `$default` (the built-in prompt), `$note`, `$note_path`, `$round`, `$
 | `layout` | `"auto"` | line geometry source: `chromium` (measured), `estimate` (text metrics, no browser), or `auto` |
 | `crops` | `false` | also write one close-up image per ink cluster |
 
+### `[frontmatter]`
+
+Names of the review keys in note frontmatter, for vaults whose notes follow a fixed schema.
+
+| key | default | meaning |
+|---|---|---|
+| `status` | `"review_status"` | key holding the review status |
+| `round` | `"review_round"` | key holding the round number |
+| `owner` | `"review_owner"` | key holding the owner label passed to hooks |
+| `status_values` | none | table from a status (`waiting_for_ink`, `routed`, `answered`, `approved`) to the text stored for it |
+
+```toml
+[frontmatter]
+status = "state"
+round = "pass"
+owner = "assignee"
+status_values = { waiting_for_ink = "in-review", routed = "with-agent", answered = "replied", approved = "done" }
+```
+
+The engine works on the canonical names and translates at the note boundary. A key is renamed on its own line, so the line count and every ink anchor are unchanged. A note's own literal `review_status`, `review_round` or `review_owner` key is left as written. The three keys must differ and each status must map to its own text. Events, `inspect` output and the MCP tools report canonical names and statuses. A note's `review_owner` in the rest of this file means the configured `owner` key.
+
 ### `[[hooks]]`
 
 Each table is one delivery target for round events. `type` selects the adapter; when it is omitted it is inferred from `url`, `dir`, `entry`, else `command`.

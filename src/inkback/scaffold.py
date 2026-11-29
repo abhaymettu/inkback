@@ -137,6 +137,12 @@ format = {_toml_str(render_format)}            # auto | png | svg | both; auto =
 # [approve]
 # text = "Approve and go forward"
 # archive_dir = "~/.local/state/inkback/archive"
+
+# [frontmatter]              # key names for a vault with a fixed frontmatter schema
+# status = "review_status"
+# round = "review_round"
+# owner = "review_owner"
+# status_values = {{ approved = "done" }}
 {hook_tables}
 # [[routes]]                 # first matching glob wins; note frontmatter review_owner overrides owner
 # glob = "research/**"
